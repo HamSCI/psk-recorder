@@ -110,6 +110,8 @@ class Jt9Decoder:
         self._reader: Optional[threading.Thread] = None
         self._pending: deque[tuple[object, float]] = deque()
         self._running = False
+        # Set by quiesce() when the service begins to stop; never cleared.
+        self._quiescing = False
         self.restarts = 0
         self.dropped = 0
         self.pid_count = 0          # processes started over this object's life
@@ -127,6 +129,16 @@ class Jt9Decoder:
                 return
             self._running = True
             self._spawn_locked()
+
+    def quiesce(self) -> None:
+        """The service has begun to stop: never respawn jt9_decode again.
+
+        systemd sends SIGTERM to the whole cgroup, so the decoders die while
+        the stream threads still feed slots; without this each group takes its
+        dead decoder for a crash and spawns another.  A live decoder keeps
+        decoding until stop() drains it.  A plain assignment, no lock, so the
+        signal handler may call it."""
+        self._quiescing = True
 
     def stop(self) -> None:
         """Close stdin so jt9_decode decodes what it was fed, then exits."""
@@ -168,7 +180,10 @@ class Jt9Decoder:
         Never withholds a slot to catch up: see the module docstring."""
         with self._lock:
             fed = False
-            if self._running:
+            proc = self._proc
+            if self._quiescing and (proc is None or proc.poll() is not None):
+                pass        # shutting down: a dead decoder stays dead
+            elif self._running:
                 if self._pending:
                     oldest = self._pending[0][1]
                     behind = self._now() - (oldest + self._cadence_sec)
@@ -291,6 +306,6 @@ class Jt9Decoder:
         with self._lock:
             replaced = self._proc is not proc
             running = self._running
-        if running and not replaced:
+        if running and not replaced and not self._quiescing:
             logger.warning("jt9 %s: jt9_decode stdout closed (process exited)",
                            self._name)

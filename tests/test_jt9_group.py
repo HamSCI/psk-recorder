@@ -249,3 +249,41 @@ def test_stop_drains_and_is_idempotent(fake_wrapper):
     dec.stop()                      # closes stdin; the fed slot still decodes
     dec.stop()
     assert a.done == [True]
+
+
+def test_quiesced_group_does_not_respawn_a_dead_process(fake_wrapper, monkeypatch):
+    """A service stop: systemd's SIGTERM reaches the whole cgroup, so the
+    decoders die while the recorder still feeds slots.  After quiesce() a dead
+    process means shutdown, not a crash: drop the slot, spawn nothing.
+    (AC1SN 2026-12-05: six groups respawned in the second after SIGTERM.)"""
+    monkeypatch.setenv("FAKE_EXIT_AFTER", "1")
+    dec = Jt9Decoder(fake_wrapper, "ft8", depth=3, cadence_sec=15.0,
+                     name="ft8-g0", sweep=lambda: None, now=lambda: 1020.0)
+    a = Client(7074000)
+    dec.start()
+    try:
+        assert dec.submit(a, pcm(1), 1000.0)
+        assert dec.submit(a, pcm(2), 1000.0)    # completes slot 1; then it exits
+        first = dec._proc
+        assert wait_for(lambda: first.poll() is not None)
+        monkeypatch.delenv("FAKE_EXIT_AFTER")
+        dec.quiesce()
+        assert not dec.submit(a, pcm(3), 1015.0)
+        assert dec.pid_count == 1 and dec.restarts == 0
+        assert a.dropped == 1                   # slot 3; slot 2 drops at stop()
+    finally:
+        dec.stop()
+    assert a.dropped == 2
+
+
+def test_quiesced_group_keeps_feeding_a_live_process(fake_wrapper):
+    """quiesce() only forbids respawning: a decoder still alive keeps decoding
+    what it is fed until stop() drains it."""
+    dec = Jt9Decoder(fake_wrapper, "ft8", depth=3, cadence_sec=15.0,
+                     name="ft8-g0", sweep=lambda: None, now=lambda: 1020.0)
+    a = Client(7074000)
+    dec.start()
+    dec.quiesce()
+    assert dec.submit(a, pcm(7), 1000.0)
+    dec.stop()
+    assert a.done == [True] and a.dropped == 0

@@ -605,6 +605,19 @@ class ReceiverManager:
         )
         return True
 
+    def quiesce_decoders(self) -> None:
+        """Tell every jt9 group the service is stopping, so none respawns a
+        decoder that systemd's SIGTERM killed.  Lock-free; called from the
+        signal handler before stop()."""
+        for dec in self._jt9_decoders:
+            try:
+                dec.quiesce()
+            except Exception:
+                logger.exception(
+                    "ReceiverManager %s: error quiescing jt9 %s",
+                    self._radiod_id, dec.name,
+                )
+
     def stop(self) -> None:
         """Idempotent shutdown — safe to call multiple times."""
         if self._status_listener is not None:
@@ -646,7 +659,8 @@ class ReceiverManager:
                     self._radiod_id,
                 )
         # Shared decoders stop after their sinks: closing stdin lets each
-        # decode what it was already fed.
+        # decode what it was already fed.  quiesce_decoders() ran first, at
+        # the signal, so none respawns meanwhile.
         for dec in self._jt9_decoders:
             try:
                 dec.stop()

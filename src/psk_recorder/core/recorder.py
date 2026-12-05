@@ -1233,6 +1233,14 @@ class PskRecorder:
 
     def _on_signal(self, signum, frame) -> None:
         logger.info("Received signal %d, shutting down", signum)
+        # First, before anything else: the same SIGTERM reached the jt9_decode
+        # children (systemd signals the whole cgroup), and a group that saw its
+        # decoder die would spawn another while the streams still feed.
+        for rx in self._receivers:
+            try:
+                rx.quiesce_decoders()
+            except Exception:
+                logger.exception("Error quiescing decoders for %s", rx.radiod_id)
         self._running = False
         self._stop_event.set()
 
