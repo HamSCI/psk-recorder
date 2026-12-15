@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -283,18 +284,29 @@ class TimingAuthorityAppliedFromRuntimeState(unittest.TestCase):
     timing-authority.json; inventory (another process) reports it while it
     is fresh and null otherwise."""
 
-    STATE = Path("/tmp/psk-recorder-test/spool/test-status.local/timing-authority.json")
+    # A private spool per test, not the fixture's shared
+    # /tmp/psk-recorder-test: on a multi-user box another account's run
+    # owns that directory, the state write fails quietly, and the fresh
+    # case read back None.
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        out = Path(self._tmp.name)
+        self.STATE = out / "spool" / "test-status.local" / "timing-authority.json"
+        self.config = out / "test-config.toml"
+        self.config.write_text(TEST_CONFIG.read_text().replace(
+            "/tmp/psk-recorder-test", str(out)))
 
     def tearDown(self):
-        self.STATE.unlink(missing_ok=True)
+        self._tmp.cleanup()
 
     def _inventory(self):
         env = os.environ.copy()
-        env["PSK_RECORDER_CONFIG"] = str(TEST_CONFIG)
+        env["PSK_RECORDER_CONFIG"] = str(self.config)
         env["PYTHONPATH"] = SRC_DIR + os.pathsep + env.get("PYTHONPATH", "")
         proc = subprocess.run(
             [sys.executable, "-m", "psk_recorder", "inventory", "--json",
-             "--config", str(TEST_CONFIG)],
+             "--config", str(self.config)],
             capture_output=True, text=True, timeout=10, env=env, cwd=str(REPO_ROOT),
         )
         return json.loads(proc.stdout)["instances"][0]
