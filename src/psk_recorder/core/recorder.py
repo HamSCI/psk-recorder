@@ -48,7 +48,6 @@ from psk_recorder.core.hs_uploader_shim import HsPskReporterUploader
 from psk_recorder.core.receiver_manager import (
     RadiodUnavailable,
     ReceiverManager,
-    _resolve_encoding,  # re-exported for any external importer
 )
 
 logger = logging.getLogger(__name__)
@@ -1271,9 +1270,3 @@ class PskRecorder:
             except Exception:
                 logger.exception("Error stopping cycle batcher")
         logger.info("Shutdown complete")
-
-
-# ``_resolve_encoding`` is re-exported from ``receiver_manager`` at
-# the top of this module so existing ``from psk_recorder.core.recorder
-# import _resolve_encoding`` lines keep working.  No new definition
-# here — single source of truth lives in receiver_manager.py.
