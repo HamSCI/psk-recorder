@@ -230,7 +230,7 @@ reinstall — see "Fleet upgrade pattern" in
 ```toml
 [station]
 callsign    = "AC0G"
-grid_square = "EM38ww40pk"
+grid_square = "EM38ww"
 
 [paths]
 spool_dir   = "/var/lib/psk-recorder"

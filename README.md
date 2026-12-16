@@ -79,7 +79,7 @@ init` (first time) and `psk-recorder config edit` (subsequent) launch
 a menu-driven wizard:
 
 ```
-Station    Call=AC0G  Grid=EM38ww40pk
+Station    Call=AC0G  Grid=EM38ww
 Paths      spool=/var/lib/psk-recorder  decoder=jt9
 Processing lifetime=6000 frames
 Timing     chain_delay=0 ns (sigmond usually overrides)
