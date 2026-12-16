@@ -238,6 +238,31 @@ class WallClockGuardTests(unittest.TestCase):
                 self.assertFalse(worker._wallclock_guard(time.time() + 600))
             self.assertEqual(fired, [])
 
+    def test_future_slots_without_samples_fire_too(self):
+        """KFS-NW 2026-12-16: one wrong clock pair ran a channel 6,750 s
+        ahead.  Those slots hold no samples, so the guard, which looked only
+        at full slots, never fired; the next boundary stayed two hours off
+        and the channel decoded nothing."""
+        import time
+        with tempfile.TemporaryDirectory() as tmpdir:
+            worker, clock, ring, box = _make_worker(tmpdir)
+            worker._wallclock_threshold = 5.0
+            worker._wallclock_max_strikes = 3
+            fired = []
+            worker._on_timing_fault = lambda early: (
+                fired.append(early), worker.reset_boundary())
+            now = time.time()
+            clock.anchor(rtp_timestamp=0, utc=now - 40)
+            for i in range(80):                       # 40 s of audio
+                ring.push(np.ones(6000, dtype=np.float32), start_offset=i * 6000)
+            box["rtp"] = clock.rtp_of_offset(80 * 6000)
+            worker._next_boundary_utc = now - 10
+            box["anchor_utc"] = now - 40 + 6750       # the other radiod's pair
+            worker._tick()
+            self.assertEqual(len(fired), 1)
+            self.assertIsNone(worker._next_boundary_utc)
+            self.assertLessEqual(worker.slots_empty, 3)
+
     def test_fire_without_callback_does_not_raise(self):
         import time
         with tempfile.TemporaryDirectory() as tmpdir:

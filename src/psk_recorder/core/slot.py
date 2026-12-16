@@ -339,6 +339,12 @@ class SlotWorker:
             return
 
         for start_off, start_utc in harvested:
+            # Before the samples: a slot in the future holds none, and a
+            # channel sent there by a bad clock pair must still recover.
+            if self._wallclock_guard(start_utc):
+                # Fired: the sink dropped the anchor + ring — remaining
+                # harvested offsets are from the dead reference space.
+                break
             samples = self._ring.extract_by_offset(start_off, cadence_samples)
             if samples is None:
                 self.slots_empty += 1
@@ -347,10 +353,6 @@ class SlotWorker:
                     self._mode.upper(), self._frequency_hz, start_utc,
                 )
                 continue
-            if self._wallclock_guard(start_utc):
-                # Fired: the sink dropped the anchor + ring — remaining
-                # harvested offsets are from the dead reference space.
-                break
             if self._decoder_kind == DECODER_JT9:
                 self._feed_jt9(samples, start_utc)
             else:
@@ -358,7 +360,7 @@ class SlotWorker:
                 self._fork_decoder(wav_path, start_utc)
 
     def _wallclock_guard(self, start_utc: float) -> bool:
-        """Wall-clock slot guard step for one COMPLETE harvested slot.
+        """Wall-clock slot guard step for one harvested slot, full or empty.
 
         Returns True when the guard fired (anchor dropped via
         on_timing_fault) so the harvest loop stops consuming offsets
