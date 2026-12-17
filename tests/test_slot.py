@@ -7,6 +7,7 @@ absolute offset, writing the WAV, and the hung-decoder reap path.
 """
 
 import io
+import math
 import threading
 import tempfile
 import unittest
@@ -262,6 +263,26 @@ class WallClockGuardTests(unittest.TestCase):
             self.assertEqual(len(fired), 1)
             self.assertIsNone(worker._next_boundary_utc)
             self.assertLessEqual(worker.slots_empty, 3)
+
+    def test_a_slot_later_than_now_is_never_decoded(self):
+        """One future slot is under the three strikes that drop the anchor,
+        yet its spots would carry a time that has not happened (KJ6MKI
+        2026-12-16, 218 spots)."""
+        import time
+        for threshold, decoded in ((5.0, 0), (0.0, 1)):
+            with self.subTest(threshold=threshold), tempfile.TemporaryDirectory() as tmpdir:
+                worker, clock, ring, box = _make_worker(tmpdir)
+                worker._wallclock_threshold = threshold
+                forked = []
+                worker._fork_decoder = lambda wav, start: forked.append(start)
+                boundary = math.ceil(time.time() / 15) * 15 + 15.0
+                clock.anchor(rtp_timestamp=0, utc=boundary)
+                for i in range(40):
+                    ring.push(np.ones(6000, dtype=np.float32), start_offset=i * 6000)
+                box["rtp"] = clock.rtp_of_offset(40 * 6000)
+                worker._tick()
+                self.assertEqual(len(forked), decoded)
+                self.assertEqual(worker.slots_refused, 1 - decoded)
 
     def test_fire_without_callback_does_not_raise(self):
         import time

@@ -235,6 +235,7 @@ class SlotWorker:
         self.decodes_ok = 0
         self.decodes_fail = 0
         self.slots_empty = 0
+        self.slots_refused = 0         # slots labelled later than now, never decoded
 
     def inflight_snapshot(self) -> tuple[int, float]:
         """(decodes not yet reaped, age of the oldest in seconds).
@@ -345,6 +346,10 @@ class SlotWorker:
                 # Fired: the sink dropped the anchor + ring — remaining
                 # harvested offsets are from the dead reference space.
                 break
+            if self._later_than_now(start_utc):
+                self.slots_refused += 1
+                self.slots_empty += 1       # the slot was worked: feeds the watchdog
+                continue
             samples = self._ring.extract_by_offset(start_off, cadence_samples)
             if samples is None:
                 self.slots_empty += 1
@@ -358,6 +363,14 @@ class SlotWorker:
             else:
                 wav_path = self._write_spool_wav(samples, start_utc)
                 self._fork_decoder(wav_path, start_utc)
+
+    def _later_than_now(self, start_utc: float) -> bool:
+        """The slot's nominal end has not come yet (beyond jitter), so its
+        label is wrong, whatever audio sits there.  Its spots would carry a
+        time that has not happened (KJ6MKI 2026-12-16: 218 spots, 4 h 13 m
+        ahead, while the guard below still counted strikes)."""
+        return (self._wallclock_threshold > 0 and
+                start_utc + self._cadence_sec - time.time() > self._wallclock_threshold)
 
     def _wallclock_guard(self, start_utc: float) -> bool:
         """Wall-clock slot guard step for one harvested slot, full or empty.
