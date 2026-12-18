@@ -1,5 +1,6 @@
 """scripts/migrate-decoder-jt9.sh moves every psk-recorder config in the
 config dir from decode_ft8 to jt9, once (rob, 2026-11-11)."""
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ JT9 = OLD.replace('= "decode_ft8"\ndecoder_decode', '= "jt9"\ndecoder_decode', 1
 class Migrate(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, True)
         self.inst = self.d / "AI6VN-1.toml"
         self.single = self.d / "psk-recorder-config.toml"
 
