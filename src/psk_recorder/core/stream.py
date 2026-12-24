@@ -97,6 +97,7 @@ class ChannelSink:
         decoder_kind: str = "decode_ft8",
         spool_spots: bool = False,
         decoder_depth: int = 3,
+        decoder_jt9_args=(),
         jt9_decoder=None,
     ):
         self._mode = mode
@@ -139,6 +140,7 @@ class ChannelSink:
             keep_wav=keep_wav,
             spool_spots=spool_spots,
             decoder_depth=decoder_depth,
+            decoder_jt9_args=decoder_jt9_args,
             on_timing_fault=self._on_wallclock_timing_fault,
             on_desync=self._reset_timing,
             jt9_decoder=jt9_decoder,

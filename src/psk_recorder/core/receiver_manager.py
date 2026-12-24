@@ -26,7 +26,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, Sequence
 
 from psk_recorder.config import (
     FT4_CADENCE_SEC,
@@ -163,6 +163,7 @@ class ReceiverManager:
         spool_spots: bool,
         decoder_depth: int = 3,
         decoder_group_sizes: Optional[dict] = None,
+        decoder_jt9_args: Sequence[str] = (),
     ) -> None:
         """Create ChannelSinks and register them with MultiStream(s).
 
@@ -283,6 +284,7 @@ class ReceiverManager:
                         decoder, mode, depth=decoder_depth,
                         cadence_sec=cadence,
                         name=f"{self._radiod_id}-{mode}-g{i}",
+                        extra_args=decoder_jt9_args,
                     )
                     self._jt9_decoders.append(dec)
                     for f in group:
@@ -315,6 +317,7 @@ class ReceiverManager:
                     keep_wav=keep_wav,
                     spool_spots=spool_spots,
                     decoder_depth=decoder_depth,
+                    decoder_jt9_args=decoder_jt9_args,
                     jt9_decoder=jt9_by_freq.get(freq_hz),
                 )
                 if self._provision_one_with_retry(

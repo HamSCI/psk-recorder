@@ -287,3 +287,43 @@ def test_quiesced_group_keeps_feeding_a_live_process(fake_wrapper):
     assert dec.submit(a, pcm(7), 1000.0)
     dec.stop()
     assert a.done == [True] and a.dropped == 0
+
+
+class RecordingPopen:
+    """subprocess.Popen that records each command line."""
+
+    def __init__(self):
+        self.cmds = []
+
+    def __call__(self, cmd, **kw):
+        import subprocess
+        self.cmds.append(list(cmd))
+        return subprocess.Popen(cmd, **kw)
+
+
+def test_extra_args_follow_T_and_survive_restart(fake_wrapper):
+    popen = RecordingPopen()
+    extra = ["--fast-subtract", "-w", "2", "-a", "/v"]
+    dec = Jt9Decoder(fake_wrapper, "ft8", depth=3, cadence_sec=15.0,
+                     name="ft8-g0", sweep=lambda: None, popen=popen,
+                     extra_args=extra)
+    dec.start()
+    try:
+        first = popen.cmds[-1]
+        assert first[first.index("-T") + 1:] == extra
+        with dec._lock:
+            dec._restart_locked("test")
+        assert len(popen.cmds) == 2 and popen.cmds[-1] == first
+    finally:
+        dec.stop()
+
+
+def test_no_extra_args_keeps_todays_command(fake_wrapper):
+    popen = RecordingPopen()
+    dec = Jt9Decoder(fake_wrapper, "ft8", depth=3, cadence_sec=15.0,
+                     name="ft8-g0", sweep=lambda: None, popen=popen)
+    dec.start()
+    try:
+        assert popen.cmds[-1][-1] == "-T"
+    finally:
+        dec.stop()

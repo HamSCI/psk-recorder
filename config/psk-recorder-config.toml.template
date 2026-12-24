@@ -25,6 +25,15 @@ decoder_kind        = "jt9"
 decoder_jt9         = "/usr/local/bin/jt9_decode"
 decoder_decode_ft8  = "/usr/local/bin/decode_ft8"
 
+# jt9's speed options (UberSDR jt9 only; decoder_kind "jt9").  With
+# --fast-subtract jt9 smooths each decoded signal's subtraction at a low
+# rate: the same decodes for about 39 % less CPU at depth 3.  psk-recorder
+# sends it only when the jt9's --help lists it.  decoder_patience is jt9's
+# -w, how patiently FFTW plans its FFTs: 2 measures them once and keeps the
+# plans in /var/lib/psk-recorder/jt9; 1 gives WSJT-X's output to the bit.
+# decoder_fast_subtract = true
+# decoder_patience      = 2
+
 # Optional standalone fallback for chain-delay correction (contract v0.3 §8).
 # Overridden by RADIOD_<id>_CHAIN_DELAY_NS in coordination.env when present.
 # [timing]

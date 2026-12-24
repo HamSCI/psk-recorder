@@ -92,6 +92,11 @@ DEFAULTS: dict[str, Any] = {
         "decoder_kind": "jt9",
         "decoder_jt9": "/usr/local/bin/jt9_decode",
         "decoder_depth": 3,
+        # UberSDR jt9's speed options (core/jt9_flags.py): --fast-subtract
+        # (sent only when the jt9's --help lists it) and -w, FFTW's plan
+        # patience (2 = FFTW_MEASURE; 1 = WSJT-X's output to the bit).
+        "decoder_fast_subtract": True,
+        "decoder_patience": 2,
         # Bands per shared resident jt9 (core/jt9_group.py).  A group decodes
         # its bands' slots one after another, so its total decode time must
         # fit the cycle: FT8 measured 1.5-3.2 s per band per 15 s cycle on

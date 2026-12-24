@@ -29,7 +29,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 from ka9q import SlotClock, SlotClockDesyncError
 
@@ -165,6 +165,7 @@ class SlotWorker:
         decoder_kind: str = DECODER_FT8_LIB,
         spool_spots: bool = False,
         decoder_depth: int = 3,
+        decoder_jt9_args: Sequence[str] = (),
         on_timing_fault: Optional[Callable[[float], None]] = None,
         on_desync: Optional[Callable[[], None]] = None,
         jt9_decoder: Optional[Jt9Decoder] = None,
@@ -219,6 +220,7 @@ class SlotWorker:
                 jt9_decoder = Jt9Decoder(
                     decoder_path, mode, depth=decoder_depth,
                     cadence_sec=cadence_sec, name=f"{mode}-{frequency_hz}",
+                    extra_args=decoder_jt9_args,
                 )
                 self._owns_jt9 = True
             self._jt9 = jt9_decoder

@@ -28,6 +28,8 @@ Filesystem and external binary locations. Defaults are usually fine.
 | `decoder` | path | `/usr/local/bin/decode_ft8` | `validate` warns if missing or not executable. |
 | `pskreporter` | path | `/usr/local/bin/pskreporter-sender` | `validate` warns if missing. May point at a venv-installed copy, e.g. `/opt/psk-recorder/venv/bin/pskreporter-sender`. |
 | `keep_wav` | bool | `false` | If `true`, decoded WAVs stay in spool. Useful for debugging; expensive on disk (~10 MB/min/channel). |
+| `decoder_fast_subtract` | bool | `true` | With `decoder_kind = "jt9"`: pass `--fast-subtract` to jt9 (about 39 % less FT8 CPU at depth 3, the same decodes). Sent only when the jt9's `--help` lists it; otherwise psk-recorder logs a warning and decodes without it. |
+| `decoder_patience` | int 0-4 | `2` | jt9's `-w`: FFTW plan patience. 2 measures the FFT plans once and keeps them in `/var/lib/psk-recorder/jt9`; 1 gives WSJT-X's output to the bit. Another value logs a warning and uses 1. |
 | `pskreporter_tcp` | bool | `false` | If `true`, `pskreporter-sender` is invoked with `--tcp`. Default UDP is more battle-tested. |
 
 ## `[timing]` (optional)

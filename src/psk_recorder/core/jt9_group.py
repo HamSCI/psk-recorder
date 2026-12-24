@@ -37,10 +37,10 @@ import subprocess
 import threading
 import time
 from collections import deque
-from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 from psk_recorder.core import shm_sweep
+from psk_recorder.core.jt9_flags import jt9_binary
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +94,7 @@ class Jt9Decoder:
         sweep: Callable[[], object] = shm_sweep.sweep,
         now: Callable[[], float] = time.time,
         popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+        extra_args: Sequence[str] = (),
     ):
         self._wrapper = wrapper
         self._mode = mode
@@ -103,6 +104,8 @@ class Jt9Decoder:
         self._sweep = sweep
         self._now = now
         self._popen = popen
+        # Appended after -T: jt9's speed flags (core/jt9_flags.py).
+        self._extra_args = list(extra_args)
         # Guards _proc, _pending and the order of stdin writes, so the FIFO
         # matches what the process was fed even with several feeding threads.
         self._lock = threading.Lock()
@@ -223,10 +226,10 @@ class Jt9Decoder:
             self._sweep()
         except Exception:  # noqa: BLE001 — a sweep failure must not stop decoding
             logger.exception("jt9 %s: shm sweep failed", self._name)
-        jt9_bin = str(Path(self._wrapper).with_name("jt9"))
+        jt9_bin = jt9_binary(self._wrapper)
         mode_arg = "FT4" if self._mode == "ft4" else "FT8"
         cmd = [self._wrapper, "-j", jt9_bin, "-m", mode_arg,
-               "-d", str(self._depth), "-T"]
+               "-d", str(self._depth), "-T", *self._extra_args]
         try:
             proc = self._popen(
                 cmd,
@@ -246,8 +249,9 @@ class Jt9Decoder:
             name=f"jt9-read-{self._name}",
         )
         self._reader.start()
-        logger.info("jt9 %s: resident jt9_decode pid=%d (%s -d%d -T, jt9=%s)",
-                    self._name, proc.pid, mode_arg, self._depth, jt9_bin)
+        logger.info("jt9 %s: resident jt9_decode pid=%d (%s -d%d -T%s, jt9=%s)",
+                    self._name, proc.pid, mode_arg, self._depth,
+                    "".join(" " + a for a in self._extra_args), jt9_bin)
 
     def _restart_locked(self, why: str) -> None:
         """Replace a dead or wedged process.  Its hash table starts empty, and

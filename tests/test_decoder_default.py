@@ -45,6 +45,80 @@ class DecoderDefault(unittest.TestCase):
         self.assertIn('[[ -z "$decoder_kind" ]] && decoder_kind="jt9"', s)
 
 
+class Jt9SpeedDefaults(unittest.TestCase):
+    def test_defaults(self):
+        self.assertIs(DEFAULTS["paths"]["decoder_fast_subtract"], True)
+        self.assertEqual(DEFAULTS["paths"]["decoder_patience"], 2)
+        self.assertEqual(DEFAULTS["paths"]["decoder_depth"], 3)
+
+
+class _Rx:
+    lifetime_entries = []
+
+
+def _provision(paths):
+    """Run _provision_all_receivers with one stand-in receiver; return the
+    keyword arguments it would hand every ReceiverManager."""
+    r = object.__new__(rec_mod.PskRecorder)
+    r._paths = paths
+    r._receivers = [_Rx()]
+    r._lifetime_entries = []
+    r._provision_with_backoff = lambda rx: None
+    r._provision_all_receivers()
+    return r._provision_kwargs
+
+
+class Jt9SpeedWiring(unittest.TestCase):
+    def setUp(self):
+        from psk_recorder.core import jt9_flags
+        self.flags = jt9_flags
+        jt9_flags.clear_cache()
+        self.addCleanup(jt9_flags.clear_cache)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.wrapper = os.path.join(self.tmp.name, "jt9_decode")
+        Path(self.wrapper).write_text("#!/bin/sh\n")
+        os.chmod(self.wrapper, stat.S_IRWXU)
+        jt9 = os.path.join(self.tmp.name, "jt9")
+        Path(jt9).write_text("#!/bin/sh\necho '  --fast-subtract  Ours'\n")
+        os.chmod(jt9, stat.S_IRWXU)
+        self.data = os.path.join(self.tmp.name, "var", "jt9")
+        old = jt9_flags.JT9_DATA_DIR
+        jt9_flags.JT9_DATA_DIR = self.data
+        self.addCleanup(setattr, jt9_flags, "JT9_DATA_DIR", old)
+
+    def test_recorder_passes_jt9_args_and_makes_the_dir(self):
+        kw = _provision({"decoder_jt9": self.wrapper,
+                         "decoder_fast_subtract": True, "decoder_patience": 2})
+        self.assertEqual(list(kw["decoder_jt9_args"]),
+                         ["--fast-subtract", "-w", "2", "-a", self.data])
+        self.assertTrue(os.path.isdir(self.data))
+
+    def test_defaults_apply_when_keys_absent(self):
+        kw = _provision({"decoder_jt9": self.wrapper})
+        self.assertEqual(list(kw["decoder_jt9_args"]),
+                         ["--fast-subtract", "-w", "2", "-a", self.data])
+
+    def test_unwritable_data_dir_omits_a(self):
+        blocker = os.path.join(self.tmp.name, "file")
+        Path(blocker).write_text("")
+        self.flags.JT9_DATA_DIR = os.path.join(blocker, "jt9")   # mkdir fails: a file in the way
+        with self.assertLogs(rec_mod.logger, "WARNING"):
+            kw = _provision({"decoder_jt9": self.wrapper})
+        self.assertEqual(list(kw["decoder_jt9_args"]), ["--fast-subtract", "-w", "2"])
+
+    def test_decode_ft8_kind_gets_no_args(self):
+        called = []
+        orig = self.flags.supports_fast_subtract
+        self.flags.supports_fast_subtract = lambda *a, **k: called.append(a) or orig(*a, **k)
+        self.addCleanup(setattr, self.flags, "supports_fast_subtract", orig)
+        kw = _provision({"decoder_kind": "decode_ft8", "decoder_jt9": self.wrapper,
+                         "decoder_decode_ft8": "/x/decode_ft8"})
+        self.assertEqual(tuple(kw["decoder_jt9_args"]), ())
+        self.assertEqual(called, [])
+        self.assertFalse(os.path.exists(self.data))
+
+
 class DecoderResolution(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

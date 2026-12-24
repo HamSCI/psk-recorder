@@ -44,6 +44,7 @@ from psk_recorder.core.cycle_batcher import PskCycleBatcher
 # during the ClickHouse-removal sweep; HsPskReporterUploader is the
 # only upload path now.  Phase B kept the import for back-compat
 # but with the file gone we drop it cleanly.
+from psk_recorder.core import jt9_flags
 from psk_recorder.core.hs_uploader_shim import HsPskReporterUploader
 from psk_recorder.core.receiver_manager import (
     RadiodUnavailable,
@@ -582,14 +583,18 @@ class PskRecorder:
                     "decoder", "/usr/local/bin/decode_ft8",
                 ),
             )
+        decoder_jt9_args = (
+            self._jt9_speed_args(decoder) if decoder_kind == "jt9" else ()
+        )
         keep_wav = self._paths.get("keep_wav", False)
         # Tee per-slot decoder output into <wav>.spots.txt files only
         # when there is no SQLite sink for the uploader's shim to read
         # — that's the file-fallback mode FileTreeSource picks up.
         spool_spots = not _sqlite_sink_available()
         logger.info(
-            "decoder_kind=%s path=%s depth=%s spool_spots=%s sources=%d",
-            decoder_kind, decoder, decoder_depth, spool_spots,
+            "decoder_kind=%s path=%s depth=%s jt9_args=%s spool_spots=%s sources=%d",
+            decoder_kind, decoder, decoder_depth,
+            " ".join(decoder_jt9_args) or "-", spool_spots,
             len(self._receivers),
         )
 
@@ -601,12 +606,33 @@ class PskRecorder:
                 spool_spots=spool_spots,
                 decoder_depth=decoder_depth,
                 decoder_group_sizes=decoder_group_sizes,
+                decoder_jt9_args=decoder_jt9_args,
             )
             self._provision_with_backoff(rx)
             # Gather this manager's lifetime entries for the global
             # keepalive thread.  Each manager's list is stable after
             # provision_channels returns.
             self._lifetime_entries.extend(rx.lifetime_entries)
+
+    def _jt9_speed_args(self, wrapper: str) -> tuple:
+        """jt9's speed flags (core/jt9_flags.py), computed once per process.
+
+        Creates jt9_flags.JT9_DATA_DIR for -w's measured FFT plans; when it
+        cannot, jt9 runs without -a (the plans then go unsaved) and decoding
+        goes on."""
+        data_dir: Optional[str] = jt9_flags.JT9_DATA_DIR
+        try:
+            Path(data_dir).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.warning("cannot create %s for jt9's FFT plans (%s); "
+                           "jt9 runs without -a", data_dir, exc)
+            data_dir = None
+        return tuple(jt9_flags.jt9_extra_args(
+            jt9_flags.jt9_binary(wrapper),
+            fast_subtract=bool(self._paths.get("decoder_fast_subtract", True)),
+            patience=self._paths.get("decoder_patience", 2),
+            data_dir=data_dir,
+        ))
 
     def _start_all_streams(self) -> None:
         for rx in self._receivers:
