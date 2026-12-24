@@ -77,7 +77,8 @@ class Jt9SpeedWiring(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.wrapper = os.path.join(self.tmp.name, "jt9_decode")
-        Path(self.wrapper).write_text("#!/bin/sh\n")
+        Path(self.wrapper).write_text(
+            "#!/bin/sh\necho '  --fast-subtract  Pass --fast-subtract to jt9' >&2\n")
         os.chmod(self.wrapper, stat.S_IRWXU)
         jt9 = os.path.join(self.tmp.name, "jt9")
         Path(jt9).write_text("#!/bin/sh\necho '  --fast-subtract  Ours'\n")
@@ -106,6 +107,16 @@ class Jt9SpeedWiring(unittest.TestCase):
         with self.assertLogs(rec_mod.logger, "WARNING"):
             kw = _provision({"decoder_jt9": self.wrapper})
         self.assertEqual(list(kw["decoder_jt9_args"]), ["--fast-subtract", "-w", "2"])
+
+    def test_old_wrapper_gets_no_args(self):
+        # A jt9_decode built before 2026-12-24 refuses -w, -a and
+        # --fast-subtract ("Unknown option", exit 1): sending them would stop
+        # every group's decoding until smd rebuilds the wrapper.
+        Path(self.wrapper).write_text("#!/bin/sh\necho 'Usage: jt9_decode -j <jt9_path>' >&2\n")
+        with self.assertLogs(rec_mod.logger, "WARNING") as cm:
+            kw = _provision({"decoder_jt9": self.wrapper})
+        self.assertEqual(tuple(kw["decoder_jt9_args"]), ())
+        self.assertTrue(any(self.wrapper in m for m in cm.output))
 
     def test_decode_ft8_kind_gets_no_args(self):
         called = []

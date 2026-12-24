@@ -619,7 +619,13 @@ class PskRecorder:
 
         Creates jt9_flags.JT9_DATA_DIR for -w's measured FFT plans; when it
         cannot, jt9 runs without -a (the plans then go unsaved) and decoding
-        goes on."""
+        goes on.  A jt9_decode too old to pass the flags through gets none:
+        it would refuse them and stop every group's decoding."""
+        if not jt9_flags.wrapper_takes_speed_flags(wrapper):
+            logger.warning("jt9_decode at %s predates -w/-a/--fast-subtract; "
+                           "decoding without jt9's speed flags until smd "
+                           "rebuilds it", wrapper)
+            return ()
         data_dir: Optional[str] = jt9_flags.JT9_DATA_DIR
         try:
             Path(data_dir).mkdir(parents=True, exist_ok=True)

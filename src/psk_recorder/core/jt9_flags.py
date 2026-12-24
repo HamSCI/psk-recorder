@@ -33,14 +33,42 @@ JT9_DATA_DIR = "/var/lib/psk-recorder/jt9"
 #: How long ``jt9 --help`` may take before it counts as unsupported.
 PROBE_TIMEOUT_S = 10.0
 
-_PATIENCE_RANGE = range(0, 5)
+# 0 FFTW_ESTIMATE, 1 WSJT-X's own, 2 FFTW_MEASURE.  jt9 also takes 3 and 4
+# (PATIENT, EXHAUSTIVE), but planning FT8's large FFTs that patiently can
+# outlast Jt9Decoder's stall limit; a killed jt9 never saves its plans, so
+# each restart would plan again.
+_PATIENCE_RANGE = range(0, 3)
 
 _probed: Dict[str, bool] = {}
+_wrapper_probed: Dict[str, bool] = {}
 
 
 def clear_cache() -> None:
     """Forget every probe result (tests)."""
     _probed.clear()
+    _wrapper_probed.clear()
+
+
+def wrapper_takes_speed_flags(wrapper: str, *, run: Callable = subprocess.run) -> bool:
+    """True when the jt9_decode at ``wrapper`` passes -w, -a and
+    --fast-subtract through: its ``--help`` (on stderr) lists --fast-subtract.
+
+    A wrapper built before 2026-12-24 answers -w or -a with "Unknown option"
+    and exits 1, so every group would stop decoding until smd rebuilds it
+    (`smd align` or `native-build`; a failed build keeps the old binary).
+    Asked once per path for the process; any failure counts as False.
+    """
+    if wrapper in _wrapper_probed:
+        return _wrapper_probed[wrapper]
+    try:
+        r = run([wrapper, "--help"], capture_output=True, text=True,
+                timeout=PROBE_TIMEOUT_S, check=False)
+        ok = r.returncode == 0 and "--fast-subtract" in f"{r.stdout or ''}{r.stderr or ''}"
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.debug("jt9_decode --help probe of %s failed: %s", wrapper, exc)
+        ok = False
+    _wrapper_probed[wrapper] = ok
+    return ok
 
 
 def jt9_binary(wrapper: str) -> str:
@@ -77,7 +105,7 @@ def _patience(value) -> int:
     else:
         p = None
     if p is None or p not in _PATIENCE_RANGE:
-        logger.warning("decoder_patience %r is not an integer 0-4; using 1", value)
+        logger.warning("decoder_patience %r is not an integer 0-2; using 1", value)
         return 1
     return p
 

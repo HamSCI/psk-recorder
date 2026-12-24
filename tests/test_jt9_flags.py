@@ -76,11 +76,11 @@ def test_fast_subtract_off_skips_probe():
 
 
 def test_patience_digit_string_accepted():
-    assert jt9_extra_args("/q/jt9", fast_subtract=False, patience="3",
-                          data_dir=None) == ["-w", "3"]
+    assert jt9_extra_args("/q/jt9", fast_subtract=False, patience="2",
+                          data_dir=None) == ["-w", "2"]
 
 
-@pytest.mark.parametrize("bad", [7, -1, "fast", None, True, 2.5])
+@pytest.mark.parametrize("bad", [7, -1, 3, 4, "fast", None, True, 2.5])
 def test_bad_patience_uses_1(bad, caplog):
     caplog.set_level(logging.WARNING)
     assert jt9_extra_args("/p/jt9", fast_subtract=False, patience=bad,
@@ -90,3 +90,17 @@ def test_bad_patience_uses_1(bad, caplog):
 
 def test_data_dir_constant():
     assert jt9_flags.JT9_DATA_DIR == "/var/lib/psk-recorder/jt9"
+
+
+def test_wrapper_probe_reads_stderr_help():
+    run = FakeRun(stderr="  --fast-subtract  Pass --fast-subtract to jt9")
+    assert jt9_flags.wrapper_takes_speed_flags("/w/jt9_decode", run=run) is True
+
+
+@pytest.mark.parametrize("run", [
+    FakeRun(stderr="Usage: jt9_decode -j <jt9_path> [options]"),
+    FakeRun(exc=FileNotFoundError()),
+    FakeRun(exc=subprocess.TimeoutExpired("jt9_decode", 10)),
+])
+def test_old_or_broken_wrapper_reads_unsupported(run):
+    assert jt9_flags.wrapper_takes_speed_flags("/old/jt9_decode", run=run) is False

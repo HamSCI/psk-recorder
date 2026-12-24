@@ -69,3 +69,12 @@ def test_new_args_reach_jt9(fake_jt9, wrapper, tmp_path):
     assert argv[argv.index("-w") + 1] == "2"
     assert argv[argv.index("-a") + 1] == str(tmp_path)
     assert argv.count("-w") == 1 and argv.count("-a") == 1
+
+
+def test_built_wrapper_passes_the_probe(wrapper):
+    from psk_recorder.core import jt9_flags
+    jt9_flags.clear_cache()
+    try:
+        assert jt9_flags.wrapper_takes_speed_flags(str(wrapper)) is True
+    finally:
+        jt9_flags.clear_cache()
