@@ -772,6 +772,12 @@ int main(int argc, char *argv[]) {
     bool stream_mode = false;    // Stream PCM from stdin
     bool triggered = false;      // Caller-driven per-slot decode (no wall clock)
     bool multithread = false;    // Multithreaded FT8 decoding
+    // Passed to jt9 unchanged (psk-recorder, 2026-12-24): UberSDR jt9's
+    // --fast-subtract, -w (FFTW plan patience) and -a (data dir, where -w's
+    // measured plans are kept).  The defaults start jt9 as before.
+    bool fast_subtract = false;
+    QString patience = "1";
+    QString data_dir = ".";
     QString mode_str = "FT2";    // Default mode
     const ModeConfig *mode = &MODE_FT2;  // Default to FT2
     
@@ -807,6 +813,12 @@ int main(int argc, char *argv[]) {
             stream_mode = true;
         } else if (arg == "-t" || arg == "--multithread") {
             multithread = true;
+        } else if (arg == "--fast-subtract") {
+            fast_subtract = true;
+        } else if (arg == "-w" && i + 1 < argc) {
+            patience = QString(argv[++i]);
+        } else if (arg == "-a" && i + 1 < argc) {
+            data_dir = QString(argv[++i]);
         } else if (arg == "--help" || arg == "-help") {
             qStdErr << "Usage: " << argv[0] << " -j <jt9_path> [options] [<wav_file>|-s]\n";
             qStdErr << "\n";
@@ -829,6 +841,9 @@ int main(int argc, char *argv[]) {
             qStdErr << "                worth of samples per cadence and owns the slot UTC.\n";
             qStdErr << "  -t, --multithread  Enable multithreaded FT8 decoding (FT8 only)\n";
             qStdErr << "                     Uses multiple CPU cores for faster decoding\n";
+            qStdErr << "  --fast-subtract  Pass --fast-subtract to jt9 (UberSDR jt9 only)\n";
+            qStdErr << "  -w <n>        jt9's FFTW plan patience, passed as -w (default: 1)\n";
+            qStdErr << "  -a <dir>      jt9's data directory, passed as -a (default: .)\n";
             qStdErr << "  --help        Show this help message\n";
             qStdErr << "\n";
             qStdErr << "Examples:\n";
@@ -973,11 +988,14 @@ int main(int argc, char *argv[]) {
     QProcess jt9;
     QStringList args;
     args << "-s" << app.applicationName()
-         << "-w" << "1"
+         << "-w" << patience
          << "-m" << "1"
          << "-e" << "."
-         << "-a" << "."
+         << "-a" << data_dir
          << "-t" << temp_dir_path;
+    if (fast_subtract) {
+        args << "--fast-subtract";
+    }
     
     // Verify jt9 binary exists
     if (!QFile::exists(jt9_path)) {

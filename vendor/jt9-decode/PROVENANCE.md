@@ -67,3 +67,13 @@ removes the lock semaphore and the /dev/shm temp folder. Bench-tested with a
 stand-in jt9: before, SIGTERM and SIGKILL each left a segment and a semaphore;
 after, SIGTERM leaves nothing and SIGKILL leaves only the semaphore.
 psk-recorder's `core/shm_sweep.py` clears what older builds left.
+
+## Local change: jt9 speed flags passed through (2026-12-24)
+
+jt9_decode used to start jt9 with a fixed `-w 1` and `-a .`. It now takes
+`--fast-subtract`, `-w <n>` and `-a <dir>` and passes each to jt9 unchanged;
+without them jt9 starts exactly as before. UberSDR jt9 (madpsy/ubersdr_wsprd
+#3 and #7) honours `--fast-subtract` and `-w` in its shared-memory mode, and
+keeps `-w 2`'s measured FFT plans as `jt9_wisdom-w2.dat` in the `-a`
+directory. psk-recorder's `core/jt9_flags.py` decides which to send.
+Tested by `tests/test_jt9_decode_args.py` with a stand-in jt9.
