@@ -316,6 +316,10 @@ done
 
 # --- Phase 5: systemd ---
 ui_info "Installing systemd unit template"
+# smd links this unit to the checkout before it runs this script.  GNU install
+# replaces such a link; uutils install (Ubuntu 26.04's coreutils) refuses with
+# "are the same file", which ended the whole install.  Remove the link first.
+rm -f /etc/systemd/system/psk-recorder@.service
 install -o root -g root -m 644 \
     "$REPO_SOURCE/systemd/psk-recorder@.service" \
     /etc/systemd/system/psk-recorder@.service
