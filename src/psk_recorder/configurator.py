@@ -197,16 +197,20 @@ def _legacy_config_edit(args) -> int:
     block, block_index = _select_radiod_block(blocks, args)
     if block is None:
         return 1
-    cur_id     = block.get("id", "")
-    cur_status = block.get("radiod_status", "")
+    cur_status = block.get("status", "")
 
     if getattr(args, "non_interactive", False):
         # Display only.
         _info(f"station.callsign      = {cur_call}")
         _info(f"station.grid_square   = {cur_grid}")
-        _info(f"radiod[{block_index}].id           = {cur_id}")
-        _info(f"radiod[{block_index}].radiod_status = {cur_status}")
+        _info(f"radiod[{block_index}].status       = {cur_status}")
         return 0
+
+    if not cur_status:
+        _err(f"radiod[{block_index}] has no `status` line, so this config "
+             f"predates the current format.  Run "
+             f"`sudo smd admin radiod migrate` first.")
+        return 1
 
     new_call = _prompt(
         "Callsign",
@@ -214,17 +218,12 @@ def _legacy_config_edit(args) -> int:
             os.environ.get("STATION_CALL", "")))
     new_grid = _prompt("Grid square",
                        cur_grid or os.environ.get("STATION_GRID", ""))
-    new_id = _prompt("Radiod id",
-                     cur_id or os.environ.get("SIGMOND_INSTANCE", ""))
-    new_status = _prompt("Radiod status DNS",
-                         cur_status or
-                         os.environ.get("SIGMOND_RADIOD_STATUS", ""))
+    new_status = _prompt("Radiod status DNS", cur_status)
 
     body = target.read_text()
     body = _replace_station_field(body, "callsign",    new_call)
     body = _replace_station_field(body, "grid_square", new_grid)
-    body = _replace_radiod_field(body, block_index, "id",            new_id)
-    body = _replace_radiod_field(body, block_index, "radiod_status", new_status)
+    body = _replace_radiod_field(body, block_index, "status", new_status)
 
     if body == target.read_text():
         _info("no changes")
@@ -457,20 +456,21 @@ def _radiod_blocks(config: dict) -> list[dict]:
 
 def _select_radiod_block(blocks: list[dict], args) -> tuple:
     """Return (block, index) of the radiod block to edit.
-    Picks: SIGMOND_INSTANCE if set, else the only block, else prompts."""
+    Picks: --radiod-id or SIGMOND_INSTANCE when a block carries that name,
+    else the only block, else prompts.  SIGMOND_INSTANCE is a reporter id
+    these days (AC0G=B4), so it names no block in a current config."""
     if not blocks:
         _err("config has no [[radiod]] blocks")
         return None, -1
 
-    target_id = os.environ.get("SIGMOND_INSTANCE", "") or \
-                getattr(args, "radiod_id", None)
-
-    if target_id:
+    asked = getattr(args, "radiod_id", None)
+    for target in (os.environ.get("SIGMOND_INSTANCE", ""), asked):
         for i, b in enumerate(blocks):
-            if b.get("id") == target_id:
+            if target and target in (b.get("status"), b.get("id")):
                 return b, i
-        _err(f"no [[radiod]] block with id={target_id!r}; "
-             f"available: {', '.join(b.get('id', '?') for b in blocks)}")
+    if asked:
+        _err(f"no [[radiod]] block with status={asked!r}; available: "
+             f"{', '.join(b.get('status') or b.get('id', '?') for b in blocks)}")
         return None, -1
 
     if len(blocks) == 1:
@@ -483,7 +483,7 @@ def _select_radiod_block(blocks: list[dict], args) -> tuple:
 
     print("\nMultiple [[radiod]] blocks present.  Pick one:")
     for i, b in enumerate(blocks, start=1):
-        print(f"  {i}) id={b.get('id', '?')}  status={b.get('radiod_status', '?')}")
+        print(f"  {i}) {b.get('status') or b.get('id', '?')}")
     while True:
         choice = input("Select [1-{}]: ".format(len(blocks))).strip()
         try:

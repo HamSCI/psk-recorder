@@ -39,6 +39,7 @@ done
 PSK_RECORDER="${PSK_RECORDER_CLI:-psk-recorder}"
 HELP_TOML="${PSK_RECORDER_HELP_TOML:-/opt/git/sigmond/psk-recorder/config/help.toml}"
 COORD_ENV="/etc/sigmond/coordination.env"
+ENV_DIR="${PSK_RECORDER_ENV_DIR:-/etc/psk-recorder/env}"
 
 # -------- shared shell helpers ----------------------------------------
 #
@@ -462,14 +463,14 @@ PYEOF
 }
 
 # Update the SCRATCH_JSON [[radiod]] list at index ``idx`` (or append
-# when idx == -1 / >= len) with id + radiod_status; preserves any
+# when idx == -1 / >= len) with its status name; preserves any
 # existing nested [radiod.ft8] / [radiod.ft4] sub-tables and freqs_hz.
 radiod_block_update() {
-    local idx="$1" new_id="$2" new_status="$3"
+    local idx="$1" new_status="$2"
     local current_blocks
     current_blocks=$(radiod_list_json)
     SCRATCH_JSON=$(SCRATCH="$SCRATCH_JSON" BLOCKS="$current_blocks" \
-                   IDX="$idx" NEW_ID="$new_id" NEW_STATUS="$new_status" \
+                   IDX="$idx" NEW_STATUS="$new_status" \
                    python3 <<'PYEOF'
 import json, os
 try:
@@ -480,13 +481,14 @@ blocks = d.get('radiod')
 if blocks is None:
     blocks = json.loads(os.environ.get('BLOCKS') or '[]')
 idx = int(os.environ['IDX'])
-new_id     = os.environ['NEW_ID']
 new_status = os.environ['NEW_STATUS']
 if idx == -1 or idx >= len(blocks):
-    blocks.append({'id': new_id, 'radiod_status': new_status})
+    blocks.append({'status': new_status})
 else:
-    blocks[idx]['id']            = new_id
-    blocks[idx]['radiod_status'] = new_status
+    blocks[idx]['status'] = new_status
+    # Keys the recorder stopped reading; left behind they only mislead.
+    for old in ('id', 'radiod_status'):
+        blocks[idx].pop(old, None)
 d['radiod'] = blocks
 print(json.dumps(d))
 PYEOF
@@ -625,7 +627,7 @@ PYEOF
 
     local hint="Pick the radiod multicast control plane this recorder should join."
     if [[ ${#cache_lines[@]} -eq 0 ]]; then
-        hint+=$'\n\nNo radiods in sigmond\'s environment cache.\nRun `smd environment probe` to populate it, or pick Manual.'
+        hint+=$'\n\nNo radiods in sigmond\'s environment cache.\nRun `smd admin environment probe` to populate it, or pick Manual.'
     fi
 
     local pick
@@ -646,7 +648,7 @@ PYEOF
             ;;
         manual)
             # Fall through to the same inputbox the legacy path used.
-            ask radiod.radiod_status "$current" valid_mdns_host || return 1
+            ask radiod.status "$current" valid_mdns_host || return 1
             ;;
         cached-*)
             echo "${tag_to_addr[$pick]:-$current}"
@@ -657,9 +659,6 @@ PYEOF
     esac
 }
 
-# psk-recorder's radiod id has the same shape as a callsign in spirit
-# -- letters, digits, hyphens.  Let's not block legitimate values.
-valid_radiod_id()   { [[ "$1" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; }
 valid_mdns_host()   { [[ "$1" =~ ^[A-Za-z0-9._-]{1,253}$ ]]; }
 
 collect_radiod() {
@@ -684,7 +683,7 @@ blocks = json.loads(os.environ.get('BLOCKS') or '[]')
 b = blocks[int(os.environ['IDX'])]
 ft8 = len((b.get('ft8') or {}).get('freqs_hz') or [])
 ft4 = len((b.get('ft4') or {}).get('freqs_hz') or [])
-print(f"{b.get('id', '?')}  status={b.get('radiod_status', '?')}  ft8={ft8} ft4={ft4}")
+print(f"{b.get('status') or '(no status: old config)'}  ft8={ft8} ft4={ft4}")
 PYEOF
 )
             menu_items+=("$i" "$rid")
@@ -708,26 +707,28 @@ main menu for those." \
         case "$pick" in
             done) return 0 ;;
             new)
-                local new_id new_status
-                new_id=$(ask     radiod.id            "" valid_radiod_id) || continue
-                new_status=$(pick_radiod_status      "") || continue
+                local new_status
+                new_status=$(pick_radiod_status "") || continue
                 # pick_radiod_status echoes empty on cancel-with-no-current;
                 # treat that as abort-this-block.
                 [[ -z "$new_status" ]] && continue
-                radiod_block_update -1 "$new_id" "$new_status"
+                radiod_block_update -1 "$new_status"
                 ;;
             *)
                 # Numeric pick = index into the block list.
-                local cur_id cur_status
-                cur_id=$(radiod_block_get_field "$pick" id)
-                cur_status=$(radiod_block_get_field "$pick" radiod_status)
+                # A config from before the key was renamed carries
+                # radiod_status; offer that value as the starting point.
+                local cur_status
+                cur_status=$(radiod_block_get_field "$pick" status)
+                [[ -n "$cur_status" ]] || \
+                    cur_status=$(radiod_block_get_field "$pick" radiod_status)
                 local subpick
                 if ! subpick=$(whiptail \
-                        --title "Block '$cur_id'" \
+                        --title "Block '$cur_status'" \
                         --backtitle "$BACKTITLE" \
                         --menu "Edit or delete this [[radiod]] block?" \
                         "$HEIGHT" "$WIDTH" 3 \
-                        "edit"   "change id / radiod_status" \
+                        "edit"   "change which radiod it uses" \
                         "delete" "remove this block entirely" \
                         "back"   "(back to block list)" \
                         3>&1 1>&2 2>&3); then
@@ -735,14 +736,14 @@ main menu for those." \
                 fi
                 case "$subpick" in
                     edit)
-                        local new_id new_status
-                        new_id=$(ask     radiod.id          "$cur_id"     valid_radiod_id) || continue
+                        local new_status
                         new_status=$(pick_radiod_status "$cur_status") || continue
-                        radiod_block_update "$pick" "$new_id" "$new_status"
+                        [[ -z "$new_status" ]] && continue
+                        radiod_block_update "$pick" "$new_status"
                         ;;
                     delete)
                         if ask_yesno "Confirm delete" \
-                                     "Remove [[radiod]] block id='$cur_id' status='$cur_status'?
+                                     "Remove [[radiod]] block '$cur_status'?
 
 This also drops the [radiod.ft8] and [radiod.ft4] sub-tables (freqs_hz lists) for this block.
 
@@ -776,202 +777,52 @@ print(json.dumps(d))
 ")
 }
 
-# Pick which radiod_id's env file to operate on.
-# Returns the chosen id on stdout, or returns 1 on cancel.
-pick_radiod_id_for_env() {
-    local blocks_json
-    blocks_json=$(radiod_list_json)
-    local count
-    count=$(BLOCKS="$blocks_json" python3 <<'PYEOF' 2>/dev/null
-import json, os
-print(len(json.loads(os.environ.get('BLOCKS') or '[]')))
-PYEOF
-)
-    if [[ "$count" == "0" ]]; then
-        whiptail --title "No radiod blocks" \
-                 --backtitle "$BACKTITLE" \
-                 --msgbox "There are no [[radiod]] blocks defined yet.  Add one via the 'Radiod' menu item first, then come back here." \
-                 12 "$WIDTH"
-        return 1
+# The instance whose env file the summary shows: the name of a
+# per-instance config, else the only env file there is, else nothing.
+delivery_instance() {
+    local stem
+    stem=$(basename "${CONFIG_PATH:-}" .toml)
+    if [[ -n "$stem" && "$stem" != "psk-recorder-config" ]]; then
+        echo "$stem"
+        return
     fi
-    if [[ "$count" == "1" ]]; then
-        # Single radiod -- no need to prompt.
-        BLOCKS="$blocks_json" python3 <<'PYEOF' 2>/dev/null
-import json, os
-print(json.loads(os.environ.get('BLOCKS') or '[]')[0].get('id', ''))
-PYEOF
-        return 0
+    local -a files=("$ENV_DIR"/*.env)
+    if [[ ${#files[@]} -eq 1 && -f "${files[0]}" ]]; then
+        basename "${files[0]}" .env
     fi
-    # Multi-radiod: present a picker via a bash array (no eval).
-    local -a menu_items=()
-    local i id status
-    for ((i = 0; i < count; i++)); do
-        id=$(BLOCKS="$blocks_json" IDX="$i" python3 <<'PYEOF' 2>/dev/null
-import json, os
-print(json.loads(os.environ.get('BLOCKS') or '[]')[int(os.environ['IDX'])].get('id', ''))
-PYEOF
-)
-        status=$(BLOCKS="$blocks_json" IDX="$i" python3 <<'PYEOF' 2>/dev/null
-import json, os
-print(json.loads(os.environ.get('BLOCKS') or '[]')[int(os.environ['IDX'])].get('radiod_status', ''))
-PYEOF
-)
-        menu_items+=("$id" "status=$status")
-    done
-    whiptail --title "Pick instance for env" \
-             --backtitle "$BACKTITLE" \
-             --menu "Which [[radiod]] instance do you want to edit /etc/psk-recorder/env/<id>.env for?" \
-             "$HEIGHT" "$WIDTH" "$LIST_HEIGHT" \
-             "${menu_items[@]}" 3>&1 1>&2 2>&3 || return 1
 }
 
-# Summary of pipelines for the first radiod_id's env file, or "(unset)".
+# What that env file says about delivery, for the main menu.
 delivery_summary() {
-    local first_id
-    first_id=$(radiod_ids_summary | cut -d, -f1)
-    [[ -z "$first_id" || "$first_id" == "(none)" ]] && { echo "(no radiod blocks)"; return; }
-    local env_file pipelines
-    env_file=$("$PSK_RECORDER" env show --json --instance "$first_id" 2>/dev/null)
-    pipelines=$(ENV_JSON="${env_file:-{}}" python3 <<'PYEOF' 2>/dev/null
+    local instance env_json
+    instance=$(delivery_instance)
+    [[ -n "$instance" ]] || { echo "set by smd config upload"; return; }
+    env_json=$("$PSK_RECORDER" env show --json --instance "$instance" 2>/dev/null) || env_json=""
+    ENV_JSON="$env_json" python3 -c "
 import json, os
 d = json.loads(os.environ.get('ENV_JSON') or '{}')
-print(d.get('PSK_DELIVERY_PIPELINES') or d.get('PSK_DELIVERY_MODE') or '(unset)')
-PYEOF
-)
-    echo "${pipelines:-(unset)}"
+print(d.get('PSK_DELIVERY_PIPELINES') or d.get('PSK_DELIVERY_MODE')
+      or 'server-merge (default)')
+"
 }
 
-# Read one key from /etc/sigmond/coordination.env (read-only display).
-sigmond_coord_get() {
-    local key="$1"
-    [[ -r /etc/sigmond/coordination.env ]] || return 0
-    sed -nE "s|^[[:space:]]*${key}=([\"']?)([^\"']*)\\1[[:space:]]*\$|\\2|p" \
-        /etc/sigmond/coordination.env | tail -1
-}
-
+# Delivery is shown here and set by sigmond.  Spots leave a station one
+# way, through wsprdaemon.org, so there is no route to choose; a menu that
+# offered the direct one could turn it on by mistake.
 collect_delivery() {
-    # Make sure there's a radiod block (env file is per-instance).
     local instance
-    instance=$(pick_radiod_id_for_env) || return 1
-    [[ -z "$instance" ]] && return 1
-
-    # Show sigmond-managed context so the operator knows what's
-    # coming from coordination.env vs the per-instance env file.
-    local sqlite_path
-    sqlite_path=$(sigmond_coord_get SIGMOND_SQLITE_PATH)
-    [[ -z "$sqlite_path" ]] && sqlite_path="(unset -- sigmond.hamsci_sink will fall back to /var/lib/sigmond/sink.db)"
-    whiptail --title "Sigmond-managed context (read-only)" \
+    instance=$(delivery_instance)
+    whiptail --title "Delivery" \
              --backtitle "$BACKTITLE" \
-             --msgbox "These come from /etc/sigmond/coordination.env (sigmond owns that file; the wizard never writes there):
+             --msgbox "Every spot goes to wsprdaemon.org, which forwards it to pskreporter.info.  The station posts nothing to pskreporter.info itself.
 
-  Local SQLite sink:  $sqlite_path
-  STATION_CALL:       $(sigmond_coord_get STATION_CALL)
-  STATION_GRID:       $(sigmond_coord_get STATION_GRID)
+Now: $(delivery_summary)
 
-The next screens edit /etc/psk-recorder/env/$instance.env -- the per-instance upload-destination knobs psk-recorder reads at start (via systemd EnvironmentFile=)." \
-             16 "$WIDTH"
+To turn uploads on or off, leave this wizard and run:
 
-    # Read current env file via `psk-recorder env show`.
-    local current_env
-    current_env=$("$PSK_RECORDER" env show --json --instance "$instance" 2>/dev/null)
-    local cur_pipelines cur_hs_upload cur_dedup
-    cur_pipelines=$(ENV_JSON="${current_env:-{}}" python3 <<'PYEOF' 2>/dev/null
-import json, os
-d = json.loads(os.environ.get('ENV_JSON') or '{}')
-print(d.get('PSK_DELIVERY_PIPELINES', d.get('PSK_DELIVERY_MODE', 'direct')))
-PYEOF
-)
-    cur_hs_upload=$(ENV_JSON="${current_env:-{}}" python3 <<'PYEOF' 2>/dev/null
-import json, os
-d = json.loads(os.environ.get('ENV_JSON') or '{}')
-print(d.get('PSK_USE_HS_UPLOADER', '1'))
-PYEOF
-)
-    cur_dedup=$(ENV_JSON="${current_env:-{}}" python3 <<'PYEOF' 2>/dev/null
-import json, os
-d = json.loads(os.environ.get('ENV_JSON') or '{}')
-print(d.get('PSK_DIRECT_DEDUP', '0'))
-PYEOF
-)
-
-    # PSK_DELIVERY_PIPELINES: checklist of three options.
-    local p_direct p_merge p_raw
-    p_direct=$([[ ",$cur_pipelines," == *",direct,"*       ]] && echo "on" || echo "off")
-    p_merge=$([[  ",$cur_pipelines," == *",server-merge,"* ]] && echo "on" || echo "off")
-    p_raw=$([[    ",$cur_pipelines," == *",server-raw,"*   ]] && echo "on" || echo "off")
-    local pick
-    if ! pick=$(whiptail --title "$(help_get env.PSK_DELIVERY_PIPELINES title)" \
-                         --backtitle "$BACKTITLE" \
-                         --separate-output \
-                         --checklist "$(help_get env.PSK_DELIVERY_PIPELINES help)" \
-                         "$HEIGHT" "$WIDTH" 3 \
-                         "direct"       "POST direct to pskreporter.info"             "$p_direct" \
-                         "server-merge" "ship to wsprdaemon, server forwards one"     "$p_merge" \
-                         "server-raw"   "ship to wsprdaemon, suppress server forward" "$p_raw" \
-                         3>&1 1>&2 2>&3); then
-        return 1
-    fi
-    # Auto-downgrade: if both 'direct' and 'server-merge' selected,
-    # server-merge -> server-raw (per recorder.py).
-    local new_pipelines
-    new_pipelines=$(PICK="$pick" python3 <<'PYEOF' 2>/dev/null
-import os
-selected = set(os.environ.get('PICK', '').split())
-if 'direct' in selected and 'server-merge' in selected:
-    selected.discard('server-merge')
-    selected.add('server-raw')
-if not selected:
-    selected = {'direct'}    # default fallback
-print(','.join(sorted(selected)))
-PYEOF
-)
-
-    # Booleans as yesno.
-    local new_hs new_dedup
-    if ask_yesno "$(help_get env.PSK_USE_HS_UPLOADER title)" \
-                 "$(help_get env.PSK_USE_HS_UPLOADER help)"$'\n\n'"Current: $cur_hs_upload"; then
-        new_hs=1
-    else
-        new_hs=0
-    fi
-    if ask_yesno "$(help_get env.PSK_DIRECT_DEDUP title)" \
-                 "$(help_get env.PSK_DIRECT_DEDUP help)"$'\n\n'"Current: $cur_dedup"; then
-        new_dedup=1
-    else
-        new_dedup=0
-    fi
-
-    # Write immediately via `psk-recorder env apply` -- env files are
-    # cheap to round-trip; no need to defer until the main Apply step.
-    local payload
-    payload=$(NEW_PIPES="$new_pipelines" NEW_HS="$new_hs" NEW_DEDUP="$new_dedup" \
-              python3 <<'PYEOF' 2>/dev/null
-import json, os
-print(json.dumps({
-    'PSK_DELIVERY_PIPELINES': os.environ['NEW_PIPES'],
-    'PSK_USE_HS_UPLOADER':    os.environ['NEW_HS'],
-    'PSK_DIRECT_DEDUP':       os.environ['NEW_DEDUP'],
-}))
-PYEOF
-)
-    if ! printf '%s' "$payload" | \
-            "$PSK_RECORDER" env apply --json - --instance "$instance"; then
-        whiptail --title "env apply failed" \
-                 --backtitle "$BACKTITLE" \
-                 --msgbox "Couldn't write /etc/psk-recorder/env/$instance.env.  See stderr for details.  Existing env file unchanged." \
-                 12 "$WIDTH"
-        return 1
-    fi
-    whiptail --title "Delivery written" \
-             --backtitle "$BACKTITLE" \
-             --msgbox "Wrote /etc/psk-recorder/env/$instance.env:
-
-  PSK_DELIVERY_PIPELINES = $new_pipelines
-  PSK_USE_HS_UPLOADER    = $new_hs
-  PSK_DIRECT_DEDUP       = $new_dedup
-
-Restart 'psk-recorder@$instance.service' for the change to take effect." \
-             14 "$WIDTH"
+  sudo smd config upload psk-recorder ${instance:-<instance>} --on
+  sudo smd config upload psk-recorder ${instance:-<instance>} --off" \
+             18 "$WIDTH"
 }
 
 edit_raw_toml() {
@@ -1076,9 +927,9 @@ main_menu_loop() {
 
         local cur_timing cur_radiods cur_pipelines
         cur_timing=$(current_value timing chain_delay_ns)
-        # Radiod summary: comma-separated list of ids.
+        # Radiod summary: comma-separated list of status names.
         cur_radiods=$(radiod_ids_summary)
-        # Delivery summary: PSK_DELIVERY_PIPELINES for the first radiod_id.
+        # Delivery summary: what sigmond set, read-only.
         cur_pipelines=$(delivery_summary)
 
         local choice
@@ -1095,7 +946,7 @@ drops back here instead of aborting." \
                           "Processing" "lifetime=${cur_lifetime:-(unset)} frames" \
                           "Timing"     "chain_delay=${cur_timing:-0} ns (sigmond usually overrides)" \
                           "Radiod"     "blocks: $cur_radiods" \
-                          "Delivery"   "pipelines: $cur_pipelines (per-instance env)" \
+                          "Delivery"   "$cur_pipelines" \
                           "Edit-TOML"  "Open raw config in \$EDITOR (for freqs_hz lists)" \
                           "Apply"      "Review and write changes" \
                           "Cancel"     "Discard pending changes and exit" \
@@ -1177,9 +1028,9 @@ Continue?" "$HEIGHT" "$WIDTH"; then
 
 Next steps:
   - Verify:   psk-recorder validate --json | jq
-  - Restart:  sudo systemctl restart psk-recorder@<radiod_id>.service
+  - Restart:  sudo systemctl restart psk-recorder@<instance>.service
 
-Note: [[radiod]] blocks and freqs_hz weren't touched by this wizard -- if you need to change those, re-enter the wizard and pick 'Edit raw TOML'." \
+To change the freqs_hz lists, open the wizard again and pick 'Edit-TOML'." \
              "$HEIGHT" "$WIDTH"
 }
 

@@ -209,22 +209,11 @@ required       = false
 
 # --- Radiod (one entry per [[radiod]] block; arrays-of-tables) -----
 
-[radiod.id]
-title          = "Radiod block id"
-help           = """Short identifier for this [[radiod]] block.
-Matches systemd's psk-recorder@<id>.service instance suffix and the
-per-instance env file at /etc/psk-recorder/env/<id>.env.
-
-Conventionally <hostname>-<sdr>, e.g. bee1-rx888."""
-example        = "bee1-rx888"
-validator_hint = "1-64 letters/digits/hyphens/underscores"
-required       = true
-
-[radiod.radiod_status]
+[radiod.status]
 title          = "Radiod status address (mDNS)"
 help           = """The mDNS hostname radiod publishes its status RTP
 control channel on -- always a .local hostname, never an IP.
-Format: <radiod-id>-status.local."""
+Usually <hostname>-status.local."""
 example        = "bee1-status.local"
 validator_hint = "<hostname>.local"
 required       = true

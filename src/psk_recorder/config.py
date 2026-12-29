@@ -162,7 +162,7 @@ def resolve_radiod_block(config: dict, radiod_id: str | None) -> dict:
     Match on the canonical ``status`` field (mDNS multicast name) per
     RADIOD-IDENTIFICATION.md §3.1.  Phase 6 cutover (this release)
     removed acceptance of the legacy ``id`` field; operators still
-    using legacy configs must run ``sudo smd radiod migrate --yes``
+    using legacy configs must run ``sudo smd admin radiod migrate --yes``
     before restarting daemons.
 
     If radiod_id is None, the config must contain exactly one [[radiod]].
@@ -191,7 +191,7 @@ def resolve_radiod_block(config: dict, radiod_id: str | None) -> dict:
         f"No [[radiod]] block with status={radiod_id!r}. "
         f"Available: {', '.join(available)}.  "
         "If you see legacy `id` fields in the config, run "
-        "`sudo smd radiod migrate --yes` to rewrite them per "
+        "`sudo smd admin radiod migrate --yes` to rewrite them per "
         "RADIOD-IDENTIFICATION.md §3.1."
     )
 
@@ -232,13 +232,13 @@ def resolve_radiod_status(radiod_block: dict) -> str:
     RADIOD-IDENTIFICATION.md §3.1.  Phase 6 cutover (this release)
     removed the legacy paths (``RADIOD_<ID>_STATUS`` env override
     and ``radiod_status`` field) — operators with legacy configs
-    must run ``sudo smd radiod migrate --yes``.
+    must run ``sudo smd admin radiod migrate --yes``.
     """
     status = radiod_block.get("status")
     if not status:
         raise ValueError(
             "[[radiod]] block has no `status` field.  Run "
-            "`sudo smd radiod migrate --yes` if this config still "
+            "`sudo smd admin radiod migrate --yes` if this config still "
             "uses the legacy `radiod_status` field, or run "
             "`psk-recorder config init` for a fresh config."
         )
