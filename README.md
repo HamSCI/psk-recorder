@@ -69,8 +69,8 @@ psk-recorder's operator-facing config spans **three persistence layers**:
 | **Coordination env** | `/etc/sigmond/coordination.env` | sigmond | `STATION_CALL`, `STATION_GRID`, `SIGMOND_SQLITE_PATH`, host-wide identity |
 | **Per-instance env** | `/etc/psk-recorder/env/<radiod_id>.env` | psk-recorder | `PSK_DELIVERY_PIPELINES` (`server-merge` on every HamSCI station; sigmond writes it) and `PSK_DIRECT_DEDUP`, which only the retired `direct` pipeline reads (`PSK_USE_HS_UPLOADER` holds uploads during bring-up; decoding and local staging continue. `0`/`false`/`no`/`off` starts no uploader and relies on sigmond's sink switch to hold staged rows; unset means on) |
 
-The wizard manages layers 1 and 3; it reads from layer 2 (sigmond's
-coordination env) for pre-fills but never writes there.
+The wizard manages layer 1.  It reads layer 2 (sigmond's coordination
+env) for pre-fills and layer 3 to show how spots leave the station.
 
 #### Interactive wizard (default)
 
@@ -83,8 +83,8 @@ Station    Call=AC0G  Grid=EM38ww
 Paths      spool=/var/lib/psk-recorder  decoder=jt9
 Processing lifetime=6000 frames
 Timing     chain_delay=0 ns (sigmond usually overrides)
-Radiod     blocks: bee1-rx888
-Delivery   pipelines: server-merge (per-instance env)
+Radiod     blocks: bee1-status.local
+Delivery   server-merge
 Edit-TOML  Open raw config in $EDITOR (for freqs_hz lists)
 Apply      Review and write changes
 Cancel     Discard pending changes and exit
@@ -96,13 +96,12 @@ help and validation.
 
 - **Station / Paths / Processing / Timing** edit the TOML through
   `config apply`.
-- **Radiod** lets you pick an existing `[[radiod]]` block to edit
-  (`id`, `radiod_status`) or add a new one.  `freqs_hz` arrays stay
-  in the raw TOML — use the **Edit-TOML** menu item for those.
-- **Delivery** edits `/etc/psk-recorder/env/<radiod_id>.env` through
-  `env apply`.  Shows `SIGMOND_SQLITE_PATH` from coordination.env
-  read-only for context.  Auto-downgrades `direct + server-merge` to
-  `direct + server-raw` so the wsprdaemon server doesn't double-post.
+- **Radiod** lets you pick an existing `[[radiod]]` block and change
+  which radiod it uses (`status`), or add a new one.  `freqs_hz` arrays
+  stay in the raw TOML; use the **Edit-TOML** menu item for those.
+- **Delivery** shows how spots leave the station and changes nothing.
+  Turn uploads on or off with
+  `sudo smd config upload psk-recorder <instance> --on` (or `--off`).
 
 Per-key help lives in `config/help.toml`; pre-fills come from
 `/etc/sigmond/coordination.env` (`STATION_CALL`, `STATION_GRID`) and
