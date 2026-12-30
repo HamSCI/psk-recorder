@@ -137,9 +137,14 @@ band to `jt9 --shm-band` (UberSDR), which keeps one a7 history per band and
 drops one that is not exactly 30 s old. The other decodes do not change.
 
 `core/jt9_flags.py` sends the option only when both programs list their half in
-`--help`; sigmond builds them at different times. Otherwise it logs a warning
-and a7 stays as it was. If a header is missing where one is due, `jt9_decode`
+`--help`; sigmond builds them at different times. `Jt9Decoder` asks again each
+time it starts a process. Otherwise it logs a warning and a7 stays as it was. If a header is missing where one is due, `jt9_decode`
 exits with status 3 and `Jt9Decoder` starts another.
+
+When jt9 takes longer than two cycles, `jt9_decode` answers that slot with
+`watchdog=1`, drops what jt9 still prints for it, and feeds the next slot only
+once jt9 is done. Before, the late decodes were credited to the next slot,
+which could be another band's.
 
 ## 4. Wire formats (captured 2026-07-22 from jt9 3.0.2)
 

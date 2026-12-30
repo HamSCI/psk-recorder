@@ -45,11 +45,17 @@ class Proc:
         return None
 
 
-def fed(extra_args):
+def fed(extra_args, takes=lambda wrapper: True, started=None):
     proc = Proc()
+
+    def popen(cmd, **_):
+        if started is not None:
+            started.append(cmd)
+        return proc
+
     dec = Jt9Decoder("/x/jt9_decode", "ft8", depth=3, cadence_sec=15.0, name="t",
-                     sweep=lambda: None, now=lambda: 1.8e9, popen=lambda *a, **k: proc,
-                     extra_args=extra_args)
+                     sweep=lambda: None, now=lambda: 1.8e9, popen=popen,
+                     extra_args=extra_args, takes_slot_header=takes)
     dec.start()
     assert dec.submit(Client(), b"\1\2" * 4, 1.8e9 + 45.0)
     return proc.stdin.data
@@ -103,3 +109,28 @@ def test_the_wrapper_exits_when_a_header_is_missing(wrapper, tmp_path):  # noqa:
                        input=bytes(2 * 180000 + 16), stdout=subprocess.DEVNULL,
                        stderr=subprocess.PIPE, timeout=40, env=dict(os.environ))
     assert p.returncode == 3 and b"no slot header" in p.stderr
+
+
+def test_a_start_after_a_program_was_swapped_asks_again():
+    # jt9 rolled back while psk-recorder runs: an old one exits on --shm-band.
+    started = []
+    data = fed(["--slot-header", "-w", "2"], takes=lambda wrapper: False, started=started)
+    assert data == b"\1\2" * 4
+    assert started[0][-2:] == ["-w", "2"] and "--slot-header" not in started[0]
+
+
+# A jt9 that prints its help and exits, as an old one does on --shm-band.
+HELP = '#!/bin/sh\necho "  -q, --quiet    Quiet mode, no <DecodeFinished>"\nexec sleep 30\n'
+
+
+def test_the_word_in_jt9s_help_is_not_a_finished_decode(wrapper, tmp_path):  # noqa: F811
+    jt9 = tmp_path / "jt9"
+    jt9.write_text(HELP)
+    jt9.chmod(0o755)
+    p = subprocess.Popen([str(wrapper), "-j", str(jt9), "-m", "FT8", "-T"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        out, _ = p.communicate(b"", timeout=25)
+    finally:
+        p.kill()
+    assert b"<DecodeStats>" not in out

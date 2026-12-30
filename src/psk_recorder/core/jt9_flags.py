@@ -88,15 +88,19 @@ def _help_lists(binary: str, option: str, run: Callable) -> bool:
     return r.returncode == 0 and option in f"{r.stdout or ''}{r.stderr or ''}"
 
 
-def takes_slot_header(wrapper: str, *, run: Callable = subprocess.run) -> bool:
+def probe_slot_header(wrapper: str, *, run: Callable = subprocess.run) -> bool:
     """True when the jt9_decode at ``wrapper`` lists ``--slot-header`` and the
     jt9 beside it lists ``--shm-band``.  sigmond builds the two at different
     times, so a station can hold one without the other; either program exits
     on an option it does not know, and decoding would stop."""
-    if wrapper not in _header_probed:
-        _header_probed[wrapper] = (
-            _help_lists(wrapper, "--slot-header", run)
+    return (_help_lists(wrapper, "--slot-header", run)
             and _help_lists(jt9_binary(wrapper), "--shm-band", run))
+
+
+def takes_slot_header(wrapper: str, *, run: Callable = subprocess.run) -> bool:
+    """probe_slot_header, asked once per path for the process."""
+    if wrapper not in _header_probed:
+        _header_probed[wrapper] = probe_slot_header(wrapper, run=run)
     return _header_probed[wrapper]
 
 

@@ -41,7 +41,7 @@ from collections import deque
 from typing import Callable, Optional, Sequence
 
 from psk_recorder.core import shm_sweep
-from psk_recorder.core.jt9_flags import jt9_binary
+from psk_recorder.core.jt9_flags import jt9_binary, probe_slot_header
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +107,7 @@ class Jt9Decoder:
         now: Callable[[], float] = time.time,
         popen: Callable[..., subprocess.Popen] = subprocess.Popen,
         extra_args: Sequence[str] = (),
+        takes_slot_header: Callable[[str], bool] = probe_slot_header,
     ):
         self._wrapper = wrapper
         self._mode = mode
@@ -118,7 +119,9 @@ class Jt9Decoder:
         self._popen = popen
         # Appended after -T: jt9's speed flags (core/jt9_flags.py).
         self._extra_args = list(extra_args)
-        self._slot_header = SLOT_HEADER_ARG in self._extra_args
+        # Whether the running process was started with SLOT_HEADER_ARG.
+        self._slot_header = False
+        self._takes_slot_header = takes_slot_header
         # Guards _proc, _pending and the order of stdin writes, so the FIFO
         # matches what the process was fed even with several feeding threads.
         self._lock = threading.Lock()
@@ -194,8 +197,6 @@ class Jt9Decoder:
         """Feed one slot of int16 PCM.  False when it could not be fed.
 
         Never withholds a slot to catch up: see the module docstring."""
-        if self._slot_header:
-            pcm = slot_header(client.frequency_hz, slot_utc) + pcm
         with self._lock:
             fed = False
             proc = self._proc
@@ -215,6 +216,8 @@ class Jt9Decoder:
                     proc = self._proc
                 if proc is not None and proc.poll() is None:
                     self._pending.append((client, slot_utc))
+                    if self._slot_header:
+                        pcm = slot_header(client.frequency_hz, slot_utc) + pcm
                     try:
                         proc.stdin.write(pcm)
                         proc.stdin.flush()
@@ -243,8 +246,17 @@ class Jt9Decoder:
             logger.exception("jt9 %s: shm sweep failed", self._name)
         jt9_bin = jt9_binary(self._wrapper)
         mode_arg = "FT4" if self._mode == "ft4" else "FT8"
+        extra = self._extra_args
+        self._slot_header = SLOT_HEADER_ARG in extra
+        # Asked at every start: an update or a rollback may have replaced one
+        # of the two programs since, and an old jt9 exits on the option.
+        if self._slot_header and not self._takes_slot_header(self._wrapper):
+            logger.warning("jt9 %s: jt9_decode or jt9 no longer takes band and "
+                           "slot time; starting without them", self._name)
+            extra = [a for a in extra if a != SLOT_HEADER_ARG]
+            self._slot_header = False
         cmd = [self._wrapper, "-j", jt9_bin, "-m", mode_arg,
-               "-d", str(self._depth), "-T", *self._extra_args]
+               "-d", str(self._depth), "-T", *extra]
         try:
             proc = self._popen(
                 cmd,
@@ -266,7 +278,7 @@ class Jt9Decoder:
         self._reader.start()
         logger.info("jt9 %s: resident jt9_decode pid=%d (%s -d%d -T%s, jt9=%s)",
                     self._name, proc.pid, mode_arg, self._depth,
-                    "".join(" " + a for a in self._extra_args), jt9_bin)
+                    "".join(" " + a for a in extra), jt9_bin)
 
     def _restart_locked(self, why: str) -> None:
         """Replace a dead or wedged process.  Its hash table starts empty, and

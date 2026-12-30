@@ -453,7 +453,20 @@ private slots:
             QString line = QString::fromLocal8Bit(jt9->readLine()).trimmed();
             
             // Check for decode finished marker (matching WSJT-X line 6233)
-            if (line.indexOf("<DecodeFinished>") >= 0) {
+            // At the line's start only: jt9's help, printed on an option it
+            // does not know, has the word in it.
+            if (line.startsWith("<DecodeFinished>")) {
+                if (abandoned_) {
+                    // The watchdog answered this slot already.  Only now let
+                    // jt9 go on; the next slot waits until it is idle.
+                    abandoned_ = false;
+                    decode_in_progress = false;
+                    jt9_decode_count = 0;
+                    sharedMemory->lock();
+                    dec_data->ipc[2] = 1;
+                    sharedMemory->unlock();
+                    return;
+                }
                 // Extract decode count from <DecodeFinished> line
                 // Format: "<DecodeFinished>   nsynced  ndecoded  navg"
                 // We want the second number (ndecoded)
@@ -463,6 +476,11 @@ private slots:
                 }
                 decodeDone();  // Call decodeDone like WSJT-X does (line 6244)
                 return;
+            } else if (abandoned_ && line.length() > 6 && line[0].isDigit()) {
+                // A decode of a slot already answered: the caller would take
+                // it for the next slot's, which may be another band's.
+                qStdErr << "late, dropped: " << line << "\n";
+                qStdErr.flush();
             } else if (line.length() > 6 && line[0].isDigit() && !line.startsWith('<')) {
                 // Actual decode line - output to stdout
                 qStdOut << line << "\n";
@@ -699,6 +717,14 @@ private slots:
                 << " watchdog=1 </DecodeStats>\n";
         qStdOut.flush();
 
+        if (triggered_) {
+            // jt9 is still at it.  Feeding it now would mix two slots, so wait
+            // for its <DecodeFinished> (readFromStdout).  If that never comes,
+            // the caller sees unanswered slots and starts another jt9_decode.
+            abandoned_ = true;
+            return;
+        }
+
         // Reset flag so the next cycle can trigger a fresh decode
         decode_in_progress = false;
         jt9_decode_count = 0;
@@ -780,6 +806,7 @@ private:
     QTimer *cycle_timer;
     QTimer *decode_watchdog;
     bool decode_in_progress;
+    bool abandoned_ = false;    // triggered: the watchdog answered, jt9 still works
     int total_decodes;
     int skipped_cycles;
     int jt9_decode_count;
