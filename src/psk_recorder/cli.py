@@ -338,6 +338,7 @@ def _handle_daemon(args):
 
     from psk_recorder.config import (
         DEFAULT_CONFIG_PATH,
+        NoOwnConfig,
         ensure_sources,
         extract_reporter_id,
         load_config,
@@ -355,9 +356,13 @@ def _handle_daemon(args):
     # override).
     _normalize_instance_args(args)
 
-    config_path = resolve_config_path(
-        instance=args.instance, explicit_path=args.config,
-    )
+    try:
+        config_path = resolve_config_path(
+            instance=args.instance, explicit_path=args.config,
+        )
+    except NoOwnConfig as exc:
+        logger.error("%s Exiting without restart (EX_CONFIG 78).", exc)
+        sys.exit(78)
     config = load_config(config_path)
 
     # Per-instance config carries the reporter_id in its [instance]

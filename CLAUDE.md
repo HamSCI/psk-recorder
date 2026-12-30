@@ -281,7 +281,11 @@ The systemd unit (`psk-recorder@%i.service`) passes both
 `--instance %i` and `--radiod-id %i`.  `config.resolve_config_path()`
 prefers `/etc/psk-recorder/<instance>.toml` when it exists; otherwise
 falls back to the legacy shared `psk-recorder-config.toml` with a
-one-line `DeprecationWarning`.
+one-line `DeprecationWarning`.  It falls back only on a station where no
+instance has a config of its own.  Where another instance has one, the
+daemon logs which file is missing and exits 78, and systemd leaves it
+stopped: the shared file there belongs to somebody else (SIGMA,
+2026-12-29, uploaded its own radio as AC0G/B1B).
 
 For operators currently running radiod-keyed instance names
 (`psk-recorder@my-rx888.service`), no action is required — the
