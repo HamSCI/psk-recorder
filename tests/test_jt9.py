@@ -81,6 +81,39 @@ class ParseJt9LineTest(unittest.TestCase):
         self.assertIsNone(parse_jt9_line(bad))
 
 
+class A7DecodeTest(unittest.TestCase):
+    """a7 decodes are dropped: our jt9 has the wrong a7 history."""
+
+    # K3LR/D, 2026-12-28 and 12-29: a 17 m decode and its ghost on 60 m.
+    REAL = "261228 224845 18100000 0 -16 0.3 1560 ~ CQ HC5TFS FI07 FT8"
+    GHOST = "261228 224845 5357000 0 -25 0.3 1558 ~ CQ HC5TFS FI07 a7 FT8"
+    GHOST_REPORT = "261229 230900 5357000 0 8 0.6 2756 ~ K8OS JA6RCH R+00 a7 FT8"
+
+    def test_a7_decode_is_dropped(self):
+        for line in (self.GHOST, self.GHOST_REPORT):
+            self.assertIsNone(parse_decoder_line(line, mode="ft8"))
+
+    def test_a7_decode_without_mode_tag_is_dropped(self):
+        self.assertIsNone(parse_jt9_line(self.GHOST.rsplit(" ", 1)[0], mode="ft8"))
+
+    def test_a7_line_from_jt9_stdout_is_dropped(self):
+        line = _build_jt9_log_line(
+            "2248 -25  0.3 1558 ~  CQ HC5TFS FI07                      a7",
+            1798498125.0, 5357000, "ft8",
+        )
+        self.assertIn(" a7 FT8", line)          # still in the spot log
+        self.assertIsNone(parse_jt9_line(line))
+
+    def test_the_real_decode_is_kept(self):
+        self.assertEqual(parse_decoder_line(self.REAL)["tx_call"], "HC5TFS")
+
+    def test_other_ap_decodes_are_kept(self):
+        self.assertIsNotNone(parse_jt9_line(self.REAL.replace(" FT8", " a1 FT8")))
+
+    def test_upper_case_a7_in_a_message_is_kept(self):
+        self.assertIsNotNone(parse_jt9_line(self.REAL.replace("FI07", "A7")))
+
+
 class RouterDispatchTest(unittest.TestCase):
     def test_router_sends_jt9_line_to_jt9_parser(self):
         row = parse_decoder_line(JT9_LINE, mode="ft8")
