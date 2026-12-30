@@ -122,6 +122,25 @@ The change is small and well-bounded: the shmem trigger handshake (memcpy →
 `dec_data->d2`, set `params.nutc/kin/newdat`, poke `ipc[]`) is reused verbatim;
 only its *driver* (wall-clock timer → per-slot stdin) is replaced.
 
+### Each slot carries its band and start time
+
+jt9's `a7` pass retries the calls it decoded 30 s earlier, in the same odd or
+even slot of the same band. WSJT-X can do that because it hears one band and
+sends `nutc` as HHMMSS. Our shared decoder used to give jt9 neither: `nutc` was
+HHMM, and one history served every band of the group. So a7 tried the calls of
+whichever slot came just before, and reported stations that were not there.
+
+Now `submit()` writes 16 bytes ahead of each slot's samples: `JT9S`, the dial
+frequency (int32) and the slot's start in ms (int64), little-endian.
+`jt9_decode --slot-header` turns the start into `nutc` as HHMMSS and passes the
+band to `jt9 --shm-band` (UberSDR), which keeps one a7 history per band and
+drops one that is not exactly 30 s old. The other decodes do not change.
+
+`core/jt9_flags.py` sends the option only when both programs list their half in
+`--help`; sigmond builds them at different times. Otherwise it logs a warning
+and a7 stays as it was. If a header is missing where one is due, `jt9_decode`
+exits with status 3 and `Jt9Decoder` starts another.
+
 ## 4. Wire formats (captured 2026-07-22 from jt9 3.0.2)
 
 jt9's stdout decode line (what the wrapper relays):

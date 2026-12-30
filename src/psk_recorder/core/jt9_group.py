@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import logging
 import math
+import struct
 import subprocess
 import threading
 import time
@@ -51,6 +52,16 @@ JT9_STOP_DRAIN_SEC = 10.0
 # (and at least STALL_MIN_SEC ago) is stuck: restart its process.
 STALL_CYCLES = 4
 STALL_MIN_SEC = 60.0
+
+
+#: jt9_decode's option for the header below (core/jt9_flags.py sends it).
+SLOT_HEADER_ARG = "--slot-header"
+
+
+def slot_header(band: int, slot_utc: float) -> bytes:
+    """What jt9_decode --slot-header reads ahead of each slot's samples: which
+    band it is from and when it began (SlotHeader in jt9_decode.cpp)."""
+    return struct.pack("<4siq", b"JT9S", int(band), round(slot_utc * 1000))
 
 
 def assign_groups(freqs: list[int], group_size: int) -> list[list[int]]:
@@ -72,7 +83,8 @@ def assign_groups(freqs: list[int], group_size: int) -> list[list[int]]:
 class Jt9Decoder:
     """A resident ``jt9_decode -T`` fed by one or more channels of one mode.
 
-    A client (SlotWorker) supplies three callbacks:
+    A client (SlotWorker) has a ``frequency_hz``, its band, and supplies
+    three callbacks:
     ``on_jt9_line(jt9_line, slot_utc)`` for each decode line of its slot,
     ``on_jt9_done(ok)`` once per slot (ok=False when jt9's watchdog fired),
     and ``on_jt9_dropped()`` for a slot that was never decoded (deadline
@@ -106,6 +118,7 @@ class Jt9Decoder:
         self._popen = popen
         # Appended after -T: jt9's speed flags (core/jt9_flags.py).
         self._extra_args = list(extra_args)
+        self._slot_header = SLOT_HEADER_ARG in self._extra_args
         # Guards _proc, _pending and the order of stdin writes, so the FIFO
         # matches what the process was fed even with several feeding threads.
         self._lock = threading.Lock()
@@ -181,6 +194,8 @@ class Jt9Decoder:
         """Feed one slot of int16 PCM.  False when it could not be fed.
 
         Never withholds a slot to catch up: see the module docstring."""
+        if self._slot_header:
+            pcm = slot_header(client.frequency_hz, slot_utc) + pcm
         with self._lock:
             fed = False
             proc = self._proc

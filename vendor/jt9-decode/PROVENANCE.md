@@ -77,3 +77,11 @@ without them jt9 starts exactly as before. UberSDR jt9 (madpsy/ubersdr_wsprd
 keeps `-w 2`'s measured FFT plans as `jt9_wisdom-w2.dat` in the `-a`
 directory. psk-recorder's `core/jt9_flags.py` decides which to send.
 Tested by `tests/test_jt9_decode_args.py` with a stand-in jt9.
+
+## Local change: band and slot time with each slot (2026-12-30)
+
+`--slot-header` (with `-T`) reads 16 bytes ahead of each slot's samples: which
+band it is from and when it began. jt9 then gets `nutc` as HHMMSS and, through
+`--shm-band` (UberSDR jt9), the band, in an int32 after `dec_data_t`. Without
+the option nothing changes. See `docs/jt9-decoder.md` section 3 and
+`tests/test_jt9_slot_header.py`.

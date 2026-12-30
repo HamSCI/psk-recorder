@@ -14,6 +14,11 @@ before October 2026) exits with status 2 when it meets it, and the decoder
 would restart in a loop.  So psk-recorder reads ``jt9 --help`` once per path
 and sends the flag only when the help lists it.  Every jt9 accepts ``-w``.
 
+``--slot-header`` (jt9_decode) and ``--shm-band`` (UberSDR jt9) belong
+together: each slot then carries its band and start time, so that jt9's a7
+pass keeps a history per band and takes the calls of 30 s earlier.  Sent only
+when both programs list their half, asked the same way.
+
 The unit's working directory, /opt/git/sigmond/psk-recorder, stays
 read-only under ProtectSystem=strict, so the plans go to JT9_DATA_DIR,
 inside the unit's ReadWritePaths.
@@ -41,12 +46,14 @@ _PATIENCE_RANGE = range(0, 3)
 
 _probed: Dict[str, bool] = {}
 _wrapper_probed: Dict[str, bool] = {}
+_header_probed: Dict[str, bool] = {}
 
 
 def clear_cache() -> None:
     """Forget every probe result (tests)."""
     _probed.clear()
     _wrapper_probed.clear()
+    _header_probed.clear()
 
 
 def wrapper_takes_speed_flags(wrapper: str, *, run: Callable = subprocess.run) -> bool:
@@ -69,6 +76,28 @@ def wrapper_takes_speed_flags(wrapper: str, *, run: Callable = subprocess.run) -
         ok = False
     _wrapper_probed[wrapper] = ok
     return ok
+
+
+def _help_lists(binary: str, option: str, run: Callable) -> bool:
+    try:
+        r = run([binary, "--help"], capture_output=True, text=True,
+                timeout=PROBE_TIMEOUT_S, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.debug("--help probe of %s failed: %s", binary, exc)
+        return False
+    return r.returncode == 0 and option in f"{r.stdout or ''}{r.stderr or ''}"
+
+
+def takes_slot_header(wrapper: str, *, run: Callable = subprocess.run) -> bool:
+    """True when the jt9_decode at ``wrapper`` lists ``--slot-header`` and the
+    jt9 beside it lists ``--shm-band``.  sigmond builds the two at different
+    times, so a station can hold one without the other; either program exits
+    on an option it does not know, and decoding would stop."""
+    if wrapper not in _header_probed:
+        _header_probed[wrapper] = (
+            _help_lists(wrapper, "--slot-header", run)
+            and _help_lists(jt9_binary(wrapper), "--shm-band", run))
+    return _header_probed[wrapper]
 
 
 def jt9_binary(wrapper: str) -> str:
