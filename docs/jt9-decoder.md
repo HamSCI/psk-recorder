@@ -190,18 +190,12 @@ OFFSET, and emits a `psk.spots` row.
 ### a7 decodes are dropped
 
 `parse_jt9_line` drops every line tagged `a7`; it stays in the spot log only.
-jt9's a7 pass retries the calls of the slot 30 s earlier on the same band, and
-the resident jt9 does not have them:
-
-- `jt9_decode` sends `nutc` as HHMM. jt9 picks its odd or even history table
-  from `(nutc / 5) % 2`, which needs HHMMSS.
-- A group of bands (`decoder_group_size_ft8`) shares one jt9, whose history has
-  no band in it.
-
-So a7 tries the calls of whichever slot was decoded just before. One band per
-process (`decoder_group_size_ft8 = 1`) stops the ghosts from other bands, not
-those from the slot 15 s earlier. To bring a7 back, send the slot's own HHMMSS
-and keep a history per band.
+On a station whose jt9 or `jt9_decode` takes no band and slot time (section 3),
+a7 tries the calls of whichever slot was decoded just before, often another
+band's, and reports stations that were not there. Where both take them, a7 has
+the right history, but nobody has checked its decodes on live audio yet. Lift
+the drop once a station has run that way for a day and its a7 decodes held up,
+and only for a decoder that was started with `--slot-header`.
 
 ## 6. Config surface
 
