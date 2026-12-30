@@ -60,6 +60,19 @@ _DECODE_FT8_PREFIX = re.compile(r"^\d{4}/\d{2}/\d{2}\s")       # YYYY/MM/DD …
 _JT9_PREFIX = re.compile(r"^\d{6}\s+\d{6}\s+\d+\s")            # YYMMDD HHMMSS BAND_HZ …
 
 
+# jt9's tag on an "a7" decode: the last token of the message, lower case (no
+# FT8 message can contain it; they are upper case).  The a7 pass retries calls
+# decoded in the previous slot of the same parity (30 s earlier) on the same
+# band.  Our resident jt9 never has that history: jt9_decode sends nutc as HHMM
+# without seconds, so jt9 cannot tell odd slots from even ones, and a group of
+# bands shares one history table.  So a7 tries calls from the slot decoded just
+# before, often another band's, and reports stations that were not there
+# (K3LR/D, 2026-12-28: HC5TFS on 17 m "heard" on 60 m).  a7 runs after every
+# other pass, so dropping its lines loses no other decode.  They stay in the
+# spot log.  Remove this once jt9 gets the slot's HHMMSS and a history per band.
+_JT9_A7_TAG = "a7"
+
+
 def parse_decoder_line(
     line: str, *, mode: Optional[str] = None, table: Optional[Any] = None,
 ) -> Optional[dict]:
@@ -160,7 +173,8 @@ def parse_jt9_line(
     ``SNR`` is calibrated dB.  ``DT`` is already in the WSJT-X convention, so —
     unlike decode_ft8 — **no** dt calibration is applied here (jt9 *is*
     WSJT-X; ``_FT8_DT_CAL_SEC``/``_FT4_DT_CAL_SEC`` are decode_ft8→WSJT-X
-    offsets).  Returns ``None`` on any parse failure.
+    offsets).  Returns ``None`` on any parse failure, and for an a7 decode
+    (see ``_JT9_A7_TAG``).
     """
     parts = line.strip().split()
     # 10 = YYMMDD HHMMSS BAND SYNC SNR DT FREQ MARKER MSG_ONE_TOKEN MODE
@@ -195,6 +209,8 @@ def parse_jt9_line(
     message_tokens = parts[8:message_end]
     if not message_tokens:
         return None
+    if message_tokens[-1] == _JT9_A7_TAG:
+        return None     # before parse_message, so its calls stay out of the hash table
 
     parsed = parse_message(" ".join(message_tokens), table=table)
     return {
