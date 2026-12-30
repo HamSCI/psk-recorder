@@ -239,6 +239,10 @@ class SlotWorker:
         self.slots_empty = 0
         self.slots_refused = 0         # slots labelled later than now, never decoded
 
+    @property
+    def frequency_hz(self) -> int:
+        return self._frequency_hz
+
     def inflight_snapshot(self) -> tuple[int, float]:
         """(decodes not yet reaped, age of the oldest in seconds).
 

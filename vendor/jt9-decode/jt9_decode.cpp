@@ -251,6 +251,19 @@ static bool release_segment_after_attach(const QSharedMemory &shm, int timeout_m
     return false;
 }
 
+// ---------------------------------------------------------------------------
+// --slot-header (psk-recorder, 2026-12-30).  Several bands share one jt9, and
+// jt9's a7 pass needs to know which band a slot is from and when it began.  The
+// caller then writes this ahead of each slot's samples.  It is a whole number
+// of samples long, so it travels through the ring with them.
+struct SlotHeader {
+    char magic[4];      // "JT9S"
+    int32_t band;       // the same number each time for a band (dial Hz)
+    int64_t start_ms;   // the slot's start, ms since 1970 UTC
+};
+static_assert(sizeof(SlotHeader) == 16, "SlotHeader is 16 bytes on the wire");
+static const int SLOT_HEADER_SAMPLES = sizeof(SlotHeader) / sizeof(short);
+
 // Audio reader thread - continuously reads samples from stdin
 // Triggered-mode input ring, seconds of audio (see StreamDecoder).
 static const int TRIGGERED_RING_SEC = 600;
@@ -331,13 +344,14 @@ class StreamDecoder : public QObject {
 public:
     StreamDecoder(QSharedMemory *shm, dec_data_t *dec, QProcess *jt9_proc,
                   const ModeConfig &mode_cfg, bool triggered = false,
-                  QObject *parent = nullptr)
+                  bool slot_header = false, QObject *parent = nullptr)
         : QObject(parent), sharedMemory(shm), dec_data(dec), jt9(jt9_proc),
           mode(mode_cfg), triggered_(triggered), consumed_(0),
           decode_in_progress(false), total_decodes(0),
           skipped_cycles(0), jt9_decode_count(0), watchdog_fires(0)
     {
         SAMPLES_PER_CYCLE = (RX_SAMPLE_RATE * mode.cycle_ms) / 1000;
+        header_samples_ = slot_header ? SLOT_HEADER_SAMPLES : 0;
         // Stream mode grabs "the last N samples" and keeps WSJT-X's NTMAX
         // (30 min).  Triggered mode only queues the slots its caller has fed
         // and not yet decoded — a few cycles for a band group — so 10 min is
@@ -439,7 +453,20 @@ private slots:
             QString line = QString::fromLocal8Bit(jt9->readLine()).trimmed();
             
             // Check for decode finished marker (matching WSJT-X line 6233)
-            if (line.indexOf("<DecodeFinished>") >= 0) {
+            // At the line's start only: jt9's help, printed on an option it
+            // does not know, has the word in it.
+            if (line.startsWith("<DecodeFinished>")) {
+                if (abandoned_) {
+                    // The watchdog answered this slot already.  Only now let
+                    // jt9 go on; the next slot waits until it is idle.
+                    abandoned_ = false;
+                    decode_in_progress = false;
+                    jt9_decode_count = 0;
+                    sharedMemory->lock();
+                    dec_data->ipc[2] = 1;
+                    sharedMemory->unlock();
+                    return;
+                }
                 // Extract decode count from <DecodeFinished> line
                 // Format: "<DecodeFinished>   nsynced  ndecoded  navg"
                 // We want the second number (ndecoded)
@@ -449,6 +476,11 @@ private slots:
                 }
                 decodeDone();  // Call decodeDone like WSJT-X does (line 6244)
                 return;
+            } else if (abandoned_ && line.length() > 6 && line[0].isDigit()) {
+                // A decode of a slot already answered: the caller would take
+                // it for the next slot's, which may be another band's.
+                qStdErr << "late, dropped: " << line << "\n";
+                qStdErr.flush();
             } else if (line.length() > 6 && line[0].isDigit() && !line.startsWith('<')) {
                 // Actual decode line - output to stdout
                 qStdOut << line << "\n";
@@ -490,7 +522,8 @@ private slots:
         // more than TRIGGERED_RING_SEC behind).  Skip them, but answer each
         // with its own terminal <DecodeStats … watchdog=1> so the caller's
         // order-based slot mapping stays 1:1.
-        while (avail > (qint64)BUFFER_SIZE - SAMPLES_PER_CYCLE) {
+        const int stride = header_samples_ + SAMPLES_PER_CYCLE;
+        while (avail > (qint64)BUFFER_SIZE - stride) {
             total_decodes++;
             skipped_cycles++;
             qStdErr << "Warning: ring overrun, slot " << total_decodes
@@ -502,10 +535,10 @@ private slots:
                     << " skipped_cycles=" << skipped_cycles
                     << " watchdog=1 </DecodeStats>\n";
             qStdOut.flush();
-            consumed_ += SAMPLES_PER_CYCLE;
-            avail -= SAMPLES_PER_CYCLE;
+            consumed_ += stride;
+            avail -= stride;
         }
-        if (avail < SAMPLES_PER_CYCLE) {
+        if (avail < stride) {
             // No full slot yet.  If stdin has closed and no full slot remains,
             // we've drained everything the caller sent — exit cleanly.
             if (reader_thread->isEof()) {
@@ -516,23 +549,46 @@ private slots:
             }
             return;
         }
-        triggerDecodeInOrder(consumed_);
-        consumed_ += SAMPLES_PER_CYCLE;
+        SlotHeader header;
+        if (header_samples_) {
+            copyFromRing(consumed_, reinterpret_cast<short *>(&header), header_samples_);
+            if (memcmp(header.magic, "JT9S", 4) != 0) {
+                // Out of step with the caller: every slot from here on would
+                // decode the wrong samples.  Exit; the caller starts another.
+                qStdErr << "Error: no slot header where one is due; exiting\n";
+                qStdErr.flush();
+                QCoreApplication::exit(3);
+                return;
+            }
+        }
+        triggerDecodeInOrder(consumed_ + header_samples_, header_samples_ ? &header : nullptr);
+        consumed_ += stride;
+    }
+
+    // `n` samples from absolute index `start` of the ring, in order.
+    void copyFromRing(qint64 start, short *to, int n) {
+        QMutexLocker lock(&buffer_mutex);
+        int at = (int)(start % BUFFER_SIZE);
+        int first = qMin(n, BUFFER_SIZE - at);
+        memcpy(to, circ_buffer + at, first * sizeof(short));
+        memcpy(to + first, circ_buffer, (n - first) * sizeof(short));
     }
 
     // In-order decode of exactly one slot starting at absolute sample index
     // `start_index` (triggered mode).  Mirrors onCycleTimer's shmem handshake
     // but selects the NEXT slot in stream order rather than "the last N".
-    void triggerDecodeInOrder(qint64 start_index) {
+    void triggerDecodeInOrder(qint64 start_index, const SlotHeader *header) {
         decode_in_progress = true;
         decode_start_ms = getUtcMs();
         decode_watchdog->start(mode.cycle_ms * 2);
 
-        // nutc is a wall-clock label only; the caller stamps the authoritative
-        // slot time downstream, so its exact value does not affect decoding.
-        time_t now = time(NULL);
-        struct tm *tm_info = gmtime(&now);
+        // With a header, nutc is the slot's own start as HHMMSS: jt9's a7 pass
+        // tells odd slots from even by the seconds.  Without one it is only a
+        // wall-clock label, HHMM, and a7's history is then of no use.
+        time_t when = header ? (time_t)(header->start_ms / 1000) : time(NULL);
+        struct tm *tm_info = gmtime(&when);
         int nutc = tm_info->tm_hour * 100 + tm_info->tm_min;
+        if (header) nutc = nutc * 100 + tm_info->tm_sec;
 
         total_decodes++;
         qStdErr << "Triggered decode #" << total_decodes
@@ -541,18 +597,13 @@ private slots:
         qStdErr.flush();
 
         // Copy exactly this slot's samples, IN ORDER, to shared memory.
-        buffer_mutex.lock();
-        int read_start = (int)(start_index % BUFFER_SIZE);
-        if (read_start + SAMPLES_PER_CYCLE <= BUFFER_SIZE) {
-            memcpy(dec_data->d2, circ_buffer + read_start, SAMPLES_PER_CYCLE * sizeof(short));
-        } else {
-            int first_part = BUFFER_SIZE - read_start;
-            memcpy(dec_data->d2, circ_buffer + read_start, first_part * sizeof(short));
-            memcpy(dec_data->d2 + first_part, circ_buffer, (SAMPLES_PER_CYCLE - first_part) * sizeof(short));
-        }
-        buffer_mutex.unlock();
+        copyFromRing(start_index, dec_data->d2, SAMPLES_PER_CYCLE);
 
         sharedMemory->lock();
+        // jt9 --shm-band reads the band after the layout (UberSDR jt9_shm.h).
+        if (header)
+            memcpy(reinterpret_cast<char *>(dec_data) + sizeof(dec_data_t),
+                   &header->band, sizeof header->band);
         dec_data->params.nutc = nutc;
         dec_data->params.kin = SAMPLES_PER_CYCLE;
         dec_data->params.newdat = true;
@@ -666,6 +717,14 @@ private slots:
                 << " watchdog=1 </DecodeStats>\n";
         qStdOut.flush();
 
+        if (triggered_) {
+            // jt9 is still at it.  Feeding it now would mix two slots, so wait
+            // for its <DecodeFinished> (readFromStdout).  If that never comes,
+            // the caller sees unanswered slots and starts another jt9_decode.
+            abandoned_ = true;
+            return;
+        }
+
         // Reset flag so the next cycle can trigger a fresh decode
         decode_in_progress = false;
         jt9_decode_count = 0;
@@ -740,12 +799,14 @@ private:
     short *circ_buffer;
     int BUFFER_SIZE;
     int SAMPLES_PER_CYCLE;
+    int header_samples_;    // --slot-header's length in samples, else 0
     QMutex buffer_mutex;
     AudioReaderThread *reader_thread;
     
     QTimer *cycle_timer;
     QTimer *decode_watchdog;
     bool decode_in_progress;
+    bool abandoned_ = false;    // triggered: the watchdog answered, jt9 still works
     int total_decodes;
     int skipped_cycles;
     int jt9_decode_count;
@@ -776,6 +837,7 @@ int main(int argc, char *argv[]) {
     // --fast-subtract, -w (FFTW plan patience) and -a (data dir, where -w's
     // measured plans are kept).  The defaults start jt9 as before.
     bool fast_subtract = false;
+    bool slot_header = false;    // each slot on stdin carries its band and start
     QString patience = "1";
     QString data_dir = ".";
     QString mode_str = "FT2";    // Default mode
@@ -815,6 +877,8 @@ int main(int argc, char *argv[]) {
             multithread = true;
         } else if (arg == "--fast-subtract") {
             fast_subtract = true;
+        } else if (arg == "--slot-header") {
+            slot_header = true;
         } else if (arg == "-w" && i + 1 < argc) {
             patience = QString(argv[++i]);
         } else if (arg == "-a" && i + 1 < argc) {
@@ -842,6 +906,9 @@ int main(int argc, char *argv[]) {
             qStdErr << "  -t, --multithread  Enable multithreaded FT8 decoding (FT8 only)\n";
             qStdErr << "                     Uses multiple CPU cores for faster decoding\n";
             qStdErr << "  --fast-subtract  Pass --fast-subtract to jt9 (UberSDR jt9 only)\n";
+            qStdErr << "  --slot-header  With -T: 16 bytes come before each slot's samples: \"JT9S\",\n";
+            qStdErr << "                the band (int32) and the slot's start (int64, ms since 1970),\n";
+            qStdErr << "                both little-endian.  Passes --shm-band to jt9 (UberSDR only)\n";
             qStdErr << "  -w <n>        jt9's FFTW plan patience, passed as -w (default: 1)\n";
             qStdErr << "  -a <dir>      jt9's data directory, passed as -a (default: .)\n";
             qStdErr << "  --help        Show this help message\n";
@@ -882,6 +949,12 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     
+    if (slot_header && !triggered) {
+        qStdErr << "Error: --slot-header needs -T (triggered mode)\n";
+        qStdErr.flush();
+        return 1;
+    }
+    
     if (jt9_path.isEmpty()) {
         qStdErr << "Error: jt9 path not specified\n";
         qStdErr << "Usage: " << argv[0] << " -j <jt9_path> [options] [<wav_file>|-s]\n";
@@ -901,7 +974,7 @@ int main(int argc, char *argv[]) {
     }
     
     // Create new shared memory
-    if (!sharedMemory.create(sizeof(dec_data_t))) {
+    if (!sharedMemory.create(sizeof(dec_data_t) + (slot_header ? sizeof(int32_t) : 0))) {
         qStdErr << "Failed to create shared memory: " << sharedMemory.errorString() << "\n";
         qStdErr.flush();
         return 1;
@@ -996,6 +1069,9 @@ int main(int argc, char *argv[]) {
     if (fast_subtract) {
         args << "--fast-subtract";
     }
+    if (slot_header) {
+        args << "--shm-band";
+    }
     
     // Verify jt9 binary exists
     if (!QFile::exists(jt9_path)) {
@@ -1035,7 +1111,7 @@ int main(int argc, char *argv[]) {
     if (stream_mode) {
         // Streaming mode: asynchronous event-driven processing (WSJT-X style).
         // `triggered` selects caller-driven per-slot decode vs wall-clock cycles.
-        StreamDecoder decoder(&sharedMemory, dec_data, &jt9, *mode, triggered);
+        StreamDecoder decoder(&sharedMemory, dec_data, &jt9, *mode, triggered, slot_header);
         decoder.start();
 
         // A stop signal ends the event loop (guard 2 above).

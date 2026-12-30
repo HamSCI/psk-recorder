@@ -45,6 +45,7 @@ from psk_recorder.core.cycle_batcher import PskCycleBatcher
 # only upload path now.  Phase B kept the import for back-compat
 # but with the file gone we drop it cleanly.
 from psk_recorder.core import jt9_flags
+from psk_recorder.core.jt9_group import SLOT_HEADER_ARG
 from psk_recorder.core.hs_uploader_shim import HsPskReporterUploader
 from psk_recorder.core.receiver_manager import (
     RadiodUnavailable,
@@ -633,12 +634,19 @@ class PskRecorder:
             logger.warning("cannot create %s for jt9's FFT plans (%s); "
                            "jt9 runs without -a", data_dir, exc)
             data_dir = None
-        return tuple(jt9_flags.jt9_extra_args(
+        args = jt9_flags.jt9_extra_args(
             jt9_flags.jt9_binary(wrapper),
             fast_subtract=bool(self._paths.get("decoder_fast_subtract", True)),
             patience=self._paths.get("decoder_patience", 2),
             data_dir=data_dir,
-        ))
+        )
+        if jt9_flags.takes_slot_header(wrapper):
+            args.append(SLOT_HEADER_ARG)
+        else:
+            logger.warning("jt9_decode or jt9 at %s takes no band and slot time; "
+                           "jt9's a7 decodes then come from the wrong history",
+                           wrapper)
+        return tuple(args)
 
     def _start_all_streams(self) -> None:
         for rx in self._receivers:

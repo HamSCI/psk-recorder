@@ -122,6 +122,30 @@ The change is small and well-bounded: the shmem trigger handshake (memcpy →
 `dec_data->d2`, set `params.nutc/kin/newdat`, poke `ipc[]`) is reused verbatim;
 only its *driver* (wall-clock timer → per-slot stdin) is replaced.
 
+### Each slot carries its band and start time
+
+jt9's `a7` pass retries the calls it decoded 30 s earlier, in the same odd or
+even slot of the same band. WSJT-X can do that because it hears one band and
+sends `nutc` as HHMMSS. Our shared decoder used to give jt9 neither: `nutc` was
+HHMM, and one history served every band of the group. So a7 tried the calls of
+whichever slot came just before, and reported stations that were not there.
+
+Now `submit()` writes 16 bytes ahead of each slot's samples: `JT9S`, the dial
+frequency (int32) and the slot's start in ms (int64), little-endian.
+`jt9_decode --slot-header` turns the start into `nutc` as HHMMSS and passes the
+band to `jt9 --shm-band` (UberSDR), which keeps one a7 history per band and
+drops one that is not exactly 30 s old. The other decodes do not change.
+
+`core/jt9_flags.py` sends the option only when both programs list their half in
+`--help`; sigmond builds them at different times. `Jt9Decoder` asks again each
+time it starts a process. Otherwise it logs a warning and a7 stays as it was. If a header is missing where one is due, `jt9_decode`
+exits with status 3 and `Jt9Decoder` starts another.
+
+When jt9 takes longer than two cycles, `jt9_decode` answers that slot with
+`watchdog=1`, drops what jt9 still prints for it, and feeds the next slot only
+once jt9 is done. Before, the late decodes were credited to the next slot,
+which could be another band's.
+
 ## 4. Wire formats (captured 2026-07-22 from jt9 3.0.2)
 
 jt9's stdout decode line (what the wrapper relays):
@@ -166,18 +190,12 @@ OFFSET, and emits a `psk.spots` row.
 ### a7 decodes are dropped
 
 `parse_jt9_line` drops every line tagged `a7`; it stays in the spot log only.
-jt9's a7 pass retries the calls of the slot 30 s earlier on the same band, and
-the resident jt9 does not have them:
-
-- `jt9_decode` sends `nutc` as HHMM. jt9 picks its odd or even history table
-  from `(nutc / 5) % 2`, which needs HHMMSS.
-- A group of bands (`decoder_group_size_ft8`) shares one jt9, whose history has
-  no band in it.
-
-So a7 tries the calls of whichever slot was decoded just before. One band per
-process (`decoder_group_size_ft8 = 1`) stops the ghosts from other bands, not
-those from the slot 15 s earlier. To bring a7 back, send the slot's own HHMMSS
-and keep a history per band.
+On a station whose jt9 or `jt9_decode` takes no band and slot time (section 3),
+a7 tries the calls of whichever slot was decoded just before, often another
+band's, and reports stations that were not there. Where both take them, a7 has
+the right history, but nobody has checked its decodes on live audio yet. Lift
+the drop once a station has run that way for a day and its a7 decodes held up,
+and only for a decoder that was started with `--slot-header`.
 
 ## 6. Config surface
 
