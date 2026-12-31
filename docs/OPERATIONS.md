@@ -38,7 +38,15 @@ Three log streams per instance:
 | `/var/log/psk-recorder/<id>-ft4.log` | the decoder (forked per slot) | One line per FT4 spot. Tailed by `pskreporter-sender`. |
 
 `journalctl -u psk-recorder@<id>` (or `smd log psk-recorder`) shows the
-process log; the per-mode spot logs stay as files. Only the file-based
+process log; the per-mode spot logs stay as files.
+
+The recorder rotates its own spot logs at the first spot of each UTC day, or
+at 128 MB, and keeps seven old files, `<id>-ft8.log.1` (newest) to `.7`.  Do
+not add a logrotate rule: spots reach the sink through these files, and a
+rotation from outside can lose some.  A log older than 2026-12-31, however
+large, becomes `.1` at the first spot after the upgrade and goes a week later.
+
+Only the file-based
 spot logs are listed in `inventory --json` `log_paths`.
 
 ### Per-minute stats lines

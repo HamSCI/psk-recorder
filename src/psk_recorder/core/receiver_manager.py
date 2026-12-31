@@ -38,6 +38,7 @@ from psk_recorder.config import (
 )
 from psk_recorder.core.ch_tailer import ChTailer
 from psk_recorder.core.jt9_group import Jt9Decoder, assign_groups
+from psk_recorder.core.spot_log import SpotLog
 
 # ChannelSink imports numpy via psk_recorder.core.stream; defer the
 # import so this module stays importable in lightweight test
@@ -268,8 +269,9 @@ class ReceiverManager:
             log_path = self._log_dir / f"{self._radiod_id}-{mode}.log"
             if mode not in self._log_fds:
                 log_path.parent.mkdir(parents=True, exist_ok=True)
-                # Text mode (not binary) — Python str flows through.
-                self._log_fds[mode] = open(log_path, "a", encoding="utf-8")
+                # Text (not binary) — Python str flows through.  It rotates
+                # itself once a day (core/spot_log.py).
+                self._log_fds[mode] = SpotLog(log_path)
 
             # jt9: the mode's bands share a few resident decoders, one per
             # group, so decodes run one after another instead of all at the
@@ -565,6 +567,11 @@ class ReceiverManager:
                     "PSKReporter path unaffected",
                     self._radiod_id, tailer_mode,
                 )
+
+    def spot_lines(self, mode: str) -> int:
+        """Spot lines written to this mode's log since it was opened."""
+        log = self._log_fds.get(mode)
+        return log.lines if log is not None else 0
 
     # --- shutdown ------------------------------------------------------
 

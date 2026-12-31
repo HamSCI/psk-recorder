@@ -1093,23 +1093,15 @@ class PskRecorder:
     def _stats_loop(self) -> None:
         """Every 60 s, log a summary of decode + spot activity per mode.
 
-        Spot count comes from counting lines added to each mode-log file
-        (the file that decode_ft8 writes into and that pskreporter-sender
-        tails). Decode count comes from each SlotWorker's own counters.
+        Spot count comes from the lines each mode's log has taken
+        (SpotLog.lines).  Decode count comes from each SlotWorker's own
+        counters.
         """
-        log_dir = Path(self._paths.get("log_dir", "/var/log/psk-recorder"))
         prev_ok: dict[str, int] = {}
         prev_fail: dict[str, int] = {}
         prev_empty: dict[str, int] = {}
         prev_spot_lines: dict[str, int] = {}
         backlog_monitors = BacklogMonitors()
-
-        def count_lines(p: Path) -> int:
-            try:
-                with open(p, "rb") as f:
-                    return sum(1 for _ in f)
-            except OSError:
-                return 0
 
         # Align first report to the minute boundary + 60 s so the first
         # window isn't a partial-minute artifact.
@@ -1150,12 +1142,15 @@ class PskRecorder:
                                                snap.get("oldest_inflight_s", 0.0))
 
             for (rid, mode), agg in by_key.items():
-                spot_log = log_dir / f"{rid}-{mode}.log"
-                spot_lines_total = count_lines(spot_log)
+                spot_lines_total = sum(
+                    rx.spot_lines(mode) for rx in self._receivers
+                    if rx.radiod_id == rid)
                 prev_key = f"{rid}:{mode}"
-                spots_delta = spot_lines_total - prev_spot_lines.get(
-                    prev_key, spot_lines_total,
-                )
+                # A receiver rebuilt in place opens its log anew, at zero.
+                before = prev_spot_lines.get(prev_key, spot_lines_total)
+                spots_delta = (spot_lines_total - before
+                               if spot_lines_total >= before
+                               else spot_lines_total)
                 ok_delta = agg["decodes_ok"] - prev_ok.get(prev_key, 0)
                 fail_delta = agg["decodes_fail"] - prev_fail.get(prev_key, 0)
                 empty_delta = agg["slots_empty"] - prev_empty.get(prev_key, 0)
