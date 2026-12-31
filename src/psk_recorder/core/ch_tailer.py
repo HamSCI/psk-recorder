@@ -33,6 +33,8 @@ from typing import Any, Optional
 
 from callhash import parse_message
 
+from psk_recorder.core.spot_log import rotated
+
 logger = logging.getLogger(__name__)
 
 # decode_ft8 (ka9q/ft8_lib) reports a fixed ~0.65 s dt offset vs WSJT-X/jt9
@@ -310,6 +312,7 @@ class ChTailer:
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._last_pos = 0
+        self._inode: Optional[int] = None   # the file _last_pos counts in
         self._last_flush = 0.0
 
     # ----- lifecycle -----
@@ -341,7 +344,8 @@ class ChTailer:
         # Skip historical content — only tail from current end.
         if self._log_path.exists():
             try:
-                self._last_pos = self._log_path.stat().st_size
+                st = self._log_path.stat()
+                self._last_pos, self._inode = st.st_size, st.st_ino
             except OSError:
                 self._last_pos = 0
         self._stop.clear()
@@ -405,12 +409,20 @@ class ChTailer:
         except FileNotFoundError:
             return
         size = stat.st_size
+        if self._inode is not None and stat.st_ino != self._inode:
+            # The recorder rotated the log (core/spot_log.py).  What it wrote
+            # between our last look and the rename waits in `<log>.1`.
+            self._finish_rotated()
+            self._last_pos = 0
+        self._inode = stat.st_ino
         if size < self._last_pos:
-            # File was rotated; reset to head.
+            # Truncated in place; start again at the head.
             self._last_pos = 0
         if size > self._last_pos:
             try:
                 with open(self._log_path, "rb") as fh:
+                    if os.fstat(fh.fileno()).st_ino != self._inode:
+                        return      # rotated just now; the next poll sees it
                     fh.seek(self._last_pos)
                     chunk = fh.read(size - self._last_pos)
                 self._last_pos = size
@@ -433,6 +445,24 @@ class ChTailer:
             except Exception as e:
                 logger.warning("ch_tailer %s: flush failed: %s", self._mode, e)
             self._last_flush = time.monotonic()
+
+    def _finish_rotated(self) -> None:
+        old = rotated(self._log_path, 1)
+        try:
+            with open(old, "rb") as fh:
+                if os.fstat(fh.fileno()).st_ino != self._inode:
+                    logger.warning("ch_tailer %s: %s is not the log I was "
+                                   "reading; its last lines may be lost",
+                                   self._mode, old)
+                    return
+                fh.seek(self._last_pos)
+                chunk = fh.read()
+        except OSError as e:
+            logger.warning("ch_tailer %s: cannot finish %s: %s",
+                           self._mode, old, e)
+            return
+        if chunk:
+            self._consume(chunk.decode(errors="replace"))
 
     def _consume(self, text: str) -> None:
         # Feed the whole chunk to the callhash table first so any
