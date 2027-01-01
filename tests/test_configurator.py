@@ -124,7 +124,7 @@ class ReporterDefaultTests(unittest.TestCase):
                 configurator._default_reporter_callsign('AC0G'), 'AC0G/B1')
 
     def test_single_radiod_uses_the_reporter_id(self):
-        # K9TRV-2, 2026-12-31: FT8 went out as K9TRV, the station's call.
+        # K9TRV-2, 2026-12-31: config init wrote K9TRV, the station's call.
         for rid, want in (('K9TRV-2', 'K9TRV-2'), ('AC0G=B4', 'AC0G/B4'),
                           ('', 'K9TRV')):
             with mock.patch.dict(os.environ, {
